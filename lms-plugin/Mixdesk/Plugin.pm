@@ -27,10 +27,11 @@ package Plugins::Mixdesk::Plugin;
 #
 # Spouse mode keeps a list of artists out of mixes. The app reads and sets it
 # with the "mixdesk spouse" query and "mixdesk setspouse" command, so it lives
-# on the server and every browser sees the same list. The queue refilling
-# itself (Don't Stop The Music) never passes through the app, so the plugin
-# also wraps that plugin's mix handlers and drops those artists' tracks, asking
-# the mixer again for replacements.
+# on the server and every browser sees the same list. The list is only kept
+# here. The filtering happens where every mix is built, including the queue
+# refilling itself (Don't Stop The Music): a patch to the MusicIP plugin's
+# getMix, applied by the container's custom-init.sh, reads the prefs below
+# (spouse, spouse_artists) and leaves those artists out, next to the genre filter.
 
 use strict;
 use base qw(Slim::Plugin::Base);
@@ -43,8 +44,6 @@ use Slim::Control::Request;
 use Slim::Schema;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
-
-use Scalar::Util qw(blessed);
 
 use Plugins::Mixdesk::Spouse;
 use Plugins::Mixdesk::Stats;
@@ -98,73 +97,7 @@ sub initPlugin {
 	_homepage();
 }
 
-# Runs once every plugin is initialised, so Don't Stop The Music is loaded.
-sub postinitPlugin {
-	return unless Slim::Utils::PluginManager->isEnabled('Slim::Plugin::DontStopTheMusic::Plugin');
-	require Slim::Plugin::DontStopTheMusic::Plugin;
-
-	no strict 'refs';
-	no warnings 'redefine';
-	my $orig = \&Slim::Plugin::DontStopTheMusic::Plugin::getHandler;
-	*{'Slim::Plugin::DontStopTheMusic::Plugin::getHandler'} = sub {
-		my $handler = $orig->(@_) or return;
-		return _spouseHandler($handler);
-	};
-}
-
 # --- Spouse mode -----------------------------------------------------------------
-
-# The first ask plus this many more, to replace tracks that were left out.
-use constant SPOUSE_TRIES => 4;
-
-sub _spouseNames {
-	return $prefs->get('spouse') ? ($prefs->get('spouse_artists') || []) : [];
-}
-
-# A DSTM mix handler that hands its callback only tracks by other artists. If
-# that thins the batch it asks again, a few times, like the app does.
-sub _spouseHandler {
-	my $handler = shift;
-
-	return sub {
-		my ($client, $cb) = @_;
-
-		my $names = _spouseNames();
-		return $handler->($client, $cb) unless @$names;
-
-		my (@kept, %seen);
-		my ($want, $tries) = (0, 0);
-		my $ask;
-		$ask = sub {
-			$handler->($client, sub {
-				my ($c, $tracks) = @_;
-				$tracks = [] unless ref $tracks eq 'ARRAY';
-				$want ||= scalar @$tracks;
-
-				my $hidden = eval {
-					Plugins::Mixdesk::Spouse::hidden(
-						Slim::Schema->dbh, $names, [ map { blessed($_) ? $_->url : $_ } @$tracks ]);
-				} || {};
-				$log->warn("spouse: $@") if $@;
-
-				for my $t (@$tracks) {
-					my $url = blessed($t) ? $t->url : $t;
-					push @kept, $t unless $hidden->{$url} || $seen{$url}++;
-				}
-
-				if (@kept >= $want || !@$tracks || ++$tries >= SPOUSE_TRIES) {
-					undef $ask;
-					splice @kept, $want if @kept > $want;
-					$cb->($c, \@kept);
-				}
-				else {
-					$ask->();
-				}
-			});
-		};
-		$ask->();
-	};
-}
 
 sub _spouseQuery {
 	my $request = shift;

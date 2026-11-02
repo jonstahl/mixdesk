@@ -8,13 +8,10 @@ const SEARCH_MS = 200
 export function SpouseMode({
   spouse,
   onChange,
-  mixArtists,
   hidden,
 }: {
   spouse: Spouse
   onChange: (s: Spouse) => void
-  /** Artists in the mix on screen, offered as one-tap picks. */
-  mixArtists: SpouseArtist[]
   hidden: number
 }) {
   const [open, setOpen] = useState(false)
@@ -68,7 +65,6 @@ export function SpouseMode({
     if (on && !spouse.artists.length) setOpen(true)
   }
 
-  const suggestions = mixArtists.filter((a) => !chosen.has(a.id))
   const shownHidden = spouse.on && hidden > 0
 
   return (
@@ -83,13 +79,13 @@ export function SpouseMode({
             On
           </button>
         </div>
+        <button className="text-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          Artists{spouse.artists.length > 0 && ` (${spouse.artists.length})`}
+        </button>
         <span className="fresh-hidden" aria-hidden={!shownHidden}>
           {shownHidden ? `${hidden} hidden` : ''}
         </span>
       </div>
-      <button className="text-btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        Artists{spouse.artists.length > 0 && ` (${spouse.artists.length})`}
-      </button>
       {open && (
         <div className="spouse-panel" role="dialog" aria-label="Artists spouse mode leaves out">
           <input
@@ -112,20 +108,6 @@ export function SpouseMode({
               ))}
               {!found.length && <li className="spouse-empty">No artists match</li>}
             </ul>
-          )}
-          {!term.trim() && suggestions.length > 0 && (
-            <>
-              <h3 className="spouse-label">In this mix</h3>
-              <ul className="spouse-list">
-                {suggestions.map((a) => (
-                  <li key={a.id}>
-                    <button onClick={() => add(a)}>
-                      <Icon name="add" size={16} /> {a.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
           )}
           <h3 className="spouse-label">Left out</h3>
           {spouse.artists.length ? (

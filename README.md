@@ -121,15 +121,29 @@ from that same run:
   app, restart LMS once.
 - **Spouse mode** leaves chosen artists out of mixes. The switch and the artist
   list (picked by search, or from the artists in the draft on screen) are
-  stored on the server by the plugin, so they hold across devices and visits,
-  and toggling is instant. It also covers the queue refilling itself: the
-  plugin wraps Don't Stop The Music's mix handlers and drops those artists'
-  tracks before they reach the queue, asking the mixer again (up to three
-  extra times) to make up the batch. A track counts as theirs if they're its
-  artist, album artist or track artist; composer credits don't count. The
-  list is kept by name, so a full library rescan doesn't break it. It uses the
-  `mixdesk spouse` / `setspouse` commands, so after updating the app, restart
-  LMS once.
+  stored on the server by the plugin, so they hold across devices and visits.
+  In a draft, turning it on is instant and shows how many tracks it hid; if the
+  filter thins a mix, Mixdesk asks MusicIP for more, as Fresh only does. A
+  track counts as theirs if they're its artist, album artist or track artist;
+  composer credits don't. The list is kept by name, so a full library rescan
+  doesn't break it. It uses the `mixdesk spouse` / `setspouse` commands, so
+  after updating the app, restart LMS once.
+
+  The queue refilling itself (Don't Stop The Music) never passes through the
+  app, so for that the filter has to run where MusicIP mixes are built. That
+  takes a small patch to the MusicIP plugin's `getMix` in
+  `Slim/Plugin/MusicMagic/Plugin.pm`, alongside the genre filter: it reads the
+  plugin's `spouse` and `spouse_artists` prefs, skips those artists' tracks
+  (never the seed), and asks MusicIP for extra tracks up front to make up the
+  batch. The plugin ships the patch as `musicip-artist-filter.sh [path to
+  Slim/Plugin/MusicMagic]`, which is safe to repeat; it needs a `Plugin.pm` that
+  has the genre filter, and LMS has to restart afterwards. In Docker, run it
+  from a script the image runs at container start, such as `custom-init.sh`,
+  since `/lms` resets with the container. Mixdesk doesn't patch LMS itself.
+  Without the patch, spouse mode
+  still filters drafts but not what the queue adds on its own. Turning it off
+  in an open draft brings nothing back, since MusicIP already left the tracks
+  out; "New mix" does.
 - **Stats** (desktop only, needs TrackStat) charts what TrackStat has
   recorded: plays per day over the last year, the artists you play most, tracks
   you rated 4 or 5 stars but haven't played in over a year, and a shuffleable

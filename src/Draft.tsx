@@ -46,14 +46,6 @@ export function Draft(props: {
   const shownHidden = props.fresh.on && hidden > 0
   const seedId = draft.seed.kind === 'track' ? String(draft.seed.id) : null
   const spouseHidden = draft.tracks.filter((t) => String(t.id) !== seedId && isSpouseHidden(t, props.spouse)).length
-  // Single-artist tracks only: a joint credit has no one id to pick.
-  const mixArtists = [
-    ...new Map(
-      draft.tracks
-        .filter((t) => t.artist && t.artist_id && !String(t.artist_id).includes(','))
-        .map((t) => [Number(t.artist_id), { id: Number(t.artist_id), name: t.artist! }]),
-    ).values(),
-  ]
   return (
     <section className="draft" aria-label="Proposed mix">
       <header className="draft-head">
@@ -80,7 +72,7 @@ export function Draft(props: {
               </span>
             </div>
           )}
-          {props.canSpouse && <SpouseMode spouse={props.spouse} onChange={props.onSpouse} mixArtists={mixArtists} hidden={spouseHidden} />}
+          {props.canSpouse && <SpouseMode spouse={props.spouse} onChange={props.onSpouse} hidden={spouseHidden} />}
           <label className="variety">
             <span>Closer</span>
             <input type="range" min={0} max={9} value={props.variety} onChange={(e) => props.onVariety(Number(e.target.value))} aria-label="Mix variety" />
