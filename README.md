@@ -119,6 +119,17 @@ from that same run:
   thins a mix out, Mixdesk asks MusicIP for more, up to three extra times. Play
   counts come from a read-only `mixdesk statplays` query, so after updating the
   app, restart LMS once.
+- **Spouse mode** leaves chosen artists out of mixes. The switch and the artist
+  list (picked by search, or from the artists in the draft on screen) are
+  stored on the server by the plugin, so they hold across devices and visits,
+  and toggling is instant. It also covers the queue refilling itself: the
+  plugin wraps Don't Stop The Music's mix handlers and drops those artists'
+  tracks before they reach the queue, asking the mixer again (up to three
+  extra times) to make up the batch. A track counts as theirs if they're its
+  artist, album artist or track artist; composer credits don't count. The
+  list is kept by name, so a full library rescan doesn't break it. It uses the
+  `mixdesk spouse` / `setspouse` commands, so after updating the app, restart
+  LMS once.
 - **Stats** (desktop only, needs TrackStat) charts what TrackStat has
   recorded: plays per day over the last year, the artists you play most, tracks
   you rated 4 or 5 stars but haven't played in over a year, and a shuffleable

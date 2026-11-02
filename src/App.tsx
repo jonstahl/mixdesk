@@ -13,6 +13,7 @@ import { Stats } from './Stats'
 import { useMedia } from './useMedia'
 import { go, href, useRoute, type Route } from './router'
 import { accentFromCover, paletteFromCover, type Rgb } from './palette'
+import type { Spouse } from './spouse'
 import { Icon } from './ui'
 import { VolumeControl } from './VolumeControl'
 import { PlayerPicker } from './PlayerPicker'
@@ -84,6 +85,35 @@ export default function App() {
   useEffect(() => {
     freshRef.current = fresh
   }, [fresh])
+  // Unlike Fresh only, spouse mode is kept on the server: it stays as set across
+  // mixes, visits and devices, and the server applies it to queue refills too.
+  const [spouse, setSpouseState] = useState<Spouse>({ on: false, artists: [] })
+  const [canSpouse, setCanSpouse] = useState(false)
+  const spouseRef = useRef(spouse)
+  useEffect(() => {
+    spouseRef.current = spouse
+  }, [spouse])
+  useEffect(() => {
+    lms
+      .hasSpouse()
+      .then((ok) => (ok ? lms.getSpouse() : null))
+      .then((s) => {
+        if (!s) return
+        setSpouseState(s)
+        setCanSpouse(true)
+      })
+      .catch(() => {})
+  }, [])
+  const changeSpouse = (next: Spouse) => {
+    const was = spouseRef.current
+    spouseRef.current = next
+    setSpouseState(next)
+    lms.setSpouse(next).catch(() => {
+      spouseRef.current = was
+      setSpouseState(was)
+      setToast({ text: "Couldn't save spouse mode to the server" })
+    })
+  }
   const draftSeed = useRef<Seed | null>(null)
   useEffect(() => {
     draftSeed.current = draft?.seed ?? null
@@ -92,7 +122,7 @@ export default function App() {
   useEffect(() => {
     lms.hasPlayCounts().then(setCanCount)
   }, [])
-  const shown = draft ? shownTracks(draft, fresh) : []
+  const shown = draft ? shownTracks(draft, fresh, spouse) : []
   const [searching, setSearchingState] = useState(false)
   const [initialTerm, setInitialTerm] = useState('')
   // Updated synchronously: keys typed before the search box renders and takes
@@ -266,16 +296,16 @@ export default function App() {
         let mix = await lms.dropDisliked(await lms.previewMix(player, seed))
         // Play counts are fetched even with the filter off, so turning it on is instant.
         let plays = canCount ? await lms.getPlayCounts(mix.map((t) => t.id)).catch(() => undefined) : undefined
-        if (plays && freshRef.current.on) {
-          // The filter thins the mix, so ask again for more, up to a few times.
+        if ((plays && freshRef.current.on) || spouseRef.current.on) {
+          // The filters thin the mix, so ask again for more, up to a few times.
           const want = mix.length
           for (let n = 0; n < TOP_UPS; n++) {
-            if (shownTracks({ seed, tracks: mix, plays, loading: false }, freshRef.current).length >= want) break
+            if (shownTracks({ seed, tracks: mix, plays, loading: false }, freshRef.current, spouseRef.current).length >= want) break
             const have = new Set(mix.map((t) => String(t.id)))
             const more = (await lms.dropDisliked(await lms.previewMix(player, seed))).filter((t) => !have.has(String(t.id)))
             if (!more.length) break
             mix = [...mix, ...more]
-            plays = { ...plays, ...(await lms.getPlayCounts(more.map((t) => t.id))) }
+            if (plays) plays = { ...plays, ...(await lms.getPlayCounts(more.map((t) => t.id))) }
           }
         }
         setDraft({ seed, tracks: mix, plays, loading: false, empty: !mix.length })
@@ -317,10 +347,10 @@ export default function App() {
   const cutDraft = (i: number) =>
     setDraft((d) => {
       if (!d) return d
-      // The index is into what's listed, which the filter may have thinned.
-      const gone = shownTracks(d, fresh)[i]
+      // The index is into what's listed, which the filters may have thinned.
+      const gone = shownTracks(d, fresh, spouse)[i]
       const next = d.tracks.filter((t) => t !== gone)
-      setDraftSel((s) => Math.max(0, Math.min(s, shownTracks({ ...d, tracks: next }, fresh).length - 1)))
+      setDraftSel((s) => Math.max(0, Math.min(s, shownTracks({ ...d, tracks: next }, fresh, spouse).length - 1)))
       return { ...d, tracks: next }
     })
 
@@ -526,6 +556,8 @@ export default function App() {
             draft={draft}
             tracks={shown}
             fresh={fresh}
+            spouse={spouse}
+            canSpouse={canSpouse}
             canFresh={canCount}
             variety={variety}
             selected={cursorOn ? draftSel : -1}
@@ -537,6 +569,7 @@ export default function App() {
             onReroll={() => startDraft(draft.seed)}
             onVariety={changeVariety}
             onFresh={setFresh}
+            onSpouse={changeSpouse}
             onCommit={commitDraft}
             onDiscard={() => setDraft(null)}
           />

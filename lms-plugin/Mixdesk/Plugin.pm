@@ -24,6 +24,13 @@ package Plugins::Mixdesk::Plugin;
 # statunplayed) read
 # its tables through Plugins::Mixdesk::Stats and hand the Stats page small
 # summaries instead of the whole history.
+#
+# Spouse mode keeps a list of artists out of mixes. The app reads and sets it
+# with the "mixdesk spouse" query and "mixdesk setspouse" command, so it lives
+# on the server and every browser sees the same list. The queue refilling
+# itself (Don't Stop The Music) never passes through the app, so the plugin
+# also wraps that plugin's mix handlers and drops those artists' tracks, asking
+# the mixer again for replacements.
 
 use strict;
 use base qw(Slim::Plugin::Base);
@@ -37,6 +44,9 @@ use Slim::Schema;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
+use Scalar::Util qw(blessed);
+
+use Plugins::Mixdesk::Spouse;
 use Plugins::Mixdesk::Stats;
 
 my $log = Slim::Utils::Log->addLogCategory({
@@ -72,6 +82,10 @@ sub initPlugin {
 	Slim::Control::Request::addDispatch(['mixdesk', 'statlapsed', '_index', '_quantity'], [0, 1, 1, \&_lapsedQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'statunplayed', '_quantity'], [0, 1, 1, \&_unplayedQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'statplays'], [0, 1, 1, \&_playsQuery]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'spouse'], [0, 1, 0, \&_spouseQuery]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'setspouse'], [0, 0, 1, \&_setSpouseCommand]);
+
+	$prefs->init({ homepage => 0, spouse => 0, spouse_artists => [] });
 
 	return unless main::WEBUI;
 
@@ -80,9 +94,121 @@ sub initPlugin {
 	require Plugins::Mixdesk::Settings;
 	Plugins::Mixdesk::Settings->new;
 
-	$prefs->init({ homepage => 0 });
 	$prefs->setChange(\&_homepage, 'homepage');
 	_homepage();
+}
+
+# Runs once every plugin is initialised, so Don't Stop The Music is loaded.
+sub postinitPlugin {
+	return unless Slim::Utils::PluginManager->isEnabled('Slim::Plugin::DontStopTheMusic::Plugin');
+	require Slim::Plugin::DontStopTheMusic::Plugin;
+
+	no strict 'refs';
+	no warnings 'redefine';
+	my $orig = \&Slim::Plugin::DontStopTheMusic::Plugin::getHandler;
+	*{'Slim::Plugin::DontStopTheMusic::Plugin::getHandler'} = sub {
+		my $handler = $orig->(@_) or return;
+		return _spouseHandler($handler);
+	};
+}
+
+# --- Spouse mode -----------------------------------------------------------------
+
+# The first ask plus this many more, to replace tracks that were left out.
+use constant SPOUSE_TRIES => 4;
+
+sub _spouseNames {
+	return $prefs->get('spouse') ? ($prefs->get('spouse_artists') || []) : [];
+}
+
+# A DSTM mix handler that hands its callback only tracks by other artists. If
+# that thins the batch it asks again, a few times, like the app does.
+sub _spouseHandler {
+	my $handler = shift;
+
+	return sub {
+		my ($client, $cb) = @_;
+
+		my $names = _spouseNames();
+		return $handler->($client, $cb) unless @$names;
+
+		my (@kept, %seen);
+		my ($want, $tries) = (0, 0);
+		my $ask;
+		$ask = sub {
+			$handler->($client, sub {
+				my ($c, $tracks) = @_;
+				$tracks = [] unless ref $tracks eq 'ARRAY';
+				$want ||= scalar @$tracks;
+
+				my $hidden = eval {
+					Plugins::Mixdesk::Spouse::hidden(
+						Slim::Schema->dbh, $names, [ map { blessed($_) ? $_->url : $_ } @$tracks ]);
+				} || {};
+				$log->warn("spouse: $@") if $@;
+
+				for my $t (@$tracks) {
+					my $url = blessed($t) ? $t->url : $t;
+					push @kept, $t unless $hidden->{$url} || $seen{$url}++;
+				}
+
+				if (@kept >= $want || !@$tracks || ++$tries >= SPOUSE_TRIES) {
+					undef $ask;
+					splice @kept, $want if @kept > $want;
+					$cb->($c, \@kept);
+				}
+				else {
+					$ask->();
+				}
+			});
+		};
+		$ask->();
+	};
+}
+
+sub _spouseQuery {
+	my $request = shift;
+
+	if ($request->isNotQuery([['mixdesk'], ['spouse']])) {
+		$request->setStatusBadDispatch();
+		return;
+	}
+
+	my $artists = eval { Plugins::Mixdesk::Spouse::artists(Slim::Schema->dbh, $prefs->get('spouse_artists') || []) } || [];
+	$log->warn("spouse: $@") if $@;
+
+	$request->addResult('on', $prefs->get('spouse') ? 1 : 0);
+	my $i = 0;
+	for my $a (@$artists) {
+		$request->addResultLoop('artists_loop', $i, 'id', $a->{id});
+		$request->addResultLoop('artists_loop', $i, 'name', $a->{name});
+		$i++;
+	}
+	$request->setStatusDone();
+}
+
+# on:0|1 and artists:<contributor ids, comma separated>; either can be left
+# out to keep it as it is. artists:0 clears the list.
+sub _setSpouseCommand {
+	my $request = shift;
+
+	if ($request->isNotCommand([['mixdesk'], ['setspouse']])) {
+		$request->setStatusBadDispatch();
+		return;
+	}
+
+	my $on = $request->getParam('on');
+	$prefs->set('spouse', $on ? 1 : 0) if defined $on;
+
+	my $ids = $request->getParam('artists');
+	if (defined $ids) {
+		my @ids = grep { $_ > 0 } map { _int($_, 0) } split /,/, $ids;
+		my $names = eval { Plugins::Mixdesk::Spouse::names(Slim::Schema->dbh, \@ids) } || [];
+		$log->warn("setspouse: $@") if $@;
+		$prefs->set('spouse_artists', $names);
+	}
+
+	$request->setStatusDone();
 }
 
 # --- Home page -------------------------------------------------------------------

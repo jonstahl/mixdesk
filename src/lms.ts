@@ -1,6 +1,8 @@
 // Thin client for LMS's JSON-RPC endpoint. Every call is
 // ["slim.request", [playerId, [command...]]]; queries return a `result` object.
 
+import type { Spouse } from './spouse'
+
 export type Track = {
   id: number
   title: string
@@ -259,6 +261,11 @@ export async function search(term: string) {
   return { tracks: t.titles_loop ?? [], albums: al.albums_loop ?? [], artists: ar.artists_loop ?? [] }
 }
 
+export async function searchArtists(term: string): Promise<Artist[]> {
+  const r = await rpc<{ artists_loop?: Artist[] }>('', ['artists', 0, 8, `search:${term}`])
+  return r.artists_loop ?? []
+}
+
 // --- library -------------------------------------------------------------------
 
 // Library data barely changes during a session, so list fetches are memoised.
@@ -483,6 +490,25 @@ export async function getLapsed(start: number, count: number): Promise<{ total: 
     })),
   }
 }
+
+// --- spouse mode ---------------------------------------------------------------------
+
+/** The server keeps the list, and also leaves these artists out of Don't Stop The Music refills. */
+export function hasSpouse(): Promise<boolean> {
+  return cached('has spouse', async () => {
+    const r = await rpc<{ _can?: number }>('', ['can', 'mixdesk', 'spouse', '?'])
+    return r._can === 1
+  }).catch(() => false)
+}
+
+export async function getSpouse(): Promise<Spouse> {
+  const r = await rpc<{ on?: Num; artists_loop?: { id: Num; name: string }[] }>('', ['mixdesk', 'spouse'])
+  return { on: Number(r.on) === 1, artists: (r.artists_loop ?? []).map((a) => ({ id: Number(a.id), name: a.name })) }
+}
+
+// artists:0 is how an empty list is said; a bare "artists:" would read as absent.
+export const setSpouse = (s: Spouse) =>
+  rpc('', ['mixdesk', 'setspouse', `on:${s.on ? 1 : 0}`, `artists:${s.artists.map((a) => a.id).join(',') || 0}`])
 
 // --- rating ------------------------------------------------------------------------
 
