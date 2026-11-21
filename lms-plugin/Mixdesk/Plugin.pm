@@ -32,6 +32,11 @@ package Plugins::Mixdesk::Plugin;
 # refilling itself (Don't Stop The Music): a patch to the MusicIP plugin's
 # getMix, applied by the container's custom-init.sh, reads the prefs below
 # (spouse, spouse_artists) and leaves those artists out, next to the genre filter.
+#
+# Fresh only is kept the same way ("mixdesk fresh" / "mixdesk setfresh", prefs
+# fresh and fresh_max). The same patch also reads those, and leaves out tracks
+# TrackStat has played more than fresh_max times, plus tracks rated 1 star
+# (always), using Plugins::Mixdesk::Stats::unwanted.
 
 use strict;
 use base qw(Slim::Plugin::Base);
@@ -83,8 +88,10 @@ sub initPlugin {
 	Slim::Control::Request::addDispatch(['mixdesk', 'statplays'], [0, 1, 1, \&_playsQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'spouse'], [0, 1, 0, \&_spouseQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'setspouse'], [0, 0, 1, \&_setSpouseCommand]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'fresh'], [0, 1, 0, \&_freshQuery]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'setfresh'], [0, 0, 1, \&_setFreshCommand]);
 
-	$prefs->init({ homepage => 0, spouse => 0, spouse_artists => [] });
+	$prefs->init({ homepage => 0, spouse => 0, spouse_artists => [], fresh => 1, fresh_max => 2 });
 
 	return unless main::WEBUI;
 
@@ -140,6 +147,39 @@ sub _setSpouseCommand {
 		$log->warn("setspouse: $@") if $@;
 		$prefs->set('spouse_artists', $names);
 	}
+
+	$request->setStatusDone();
+}
+
+# --- Fresh only ------------------------------------------------------------------
+
+sub _freshQuery {
+	my $request = shift;
+
+	if ($request->isNotQuery([['mixdesk'], ['fresh']])) {
+		$request->setStatusBadDispatch();
+		return;
+	}
+
+	$request->addResult('on', $prefs->get('fresh') ? 1 : 0);
+	$request->addResult('max', _int($prefs->get('fresh_max'), 2));
+	$request->setStatusDone();
+}
+
+# on:0|1 and max:<plays>; either can be left out to keep it as it is.
+sub _setFreshCommand {
+	my $request = shift;
+
+	if ($request->isNotCommand([['mixdesk'], ['setfresh']])) {
+		$request->setStatusBadDispatch();
+		return;
+	}
+
+	my $on = $request->getParam('on');
+	$prefs->set('fresh', $on ? 1 : 0) if defined $on;
+
+	my $max = _int($request->getParam('max'), undef);
+	$prefs->set('fresh_max', $max < 0 ? 0 : $max > 999 ? 999 : $max) if defined $max;
 
 	$request->setStatusDone();
 }
@@ -267,20 +307,32 @@ sub _unplayedQuery {
 }
 
 # Play counts for a handful of tracks (track_id:1,2,3), 500 at most. Only
-# tracks that have been played come back.
+# tracks that have been played come back. disliked_loop lists the ones rated
+# 1 star, so the app can leave them out of a mix without asking TrackStat about
+# each track; ratings:1 says this plugin answers that (an older one doesn't).
 sub _playsQuery {
 	my $request = shift;
 	my @ids = split /,/, ($request->getParam('track_id') // '');
 	splice @ids, 500 if @ids > 500;
 	my $r = _stats_query($request, 'statplays', sub {
-		{ plays => Plugins::Mixdesk::Stats::plays(shift, ids => \@ids) };
+		my $dbh = shift;
+		{
+			plays    => Plugins::Mixdesk::Stats::plays($dbh, ids => \@ids),
+			disliked => Plugins::Mixdesk::Stats::disliked($dbh, ids => \@ids),
+		};
 	}) or return;
+
+	$request->addResult('ratings', 1);
 
 	my $i = 0;
 	for my $id (sort { $a <=> $b } keys %{ $r->{plays} }) {
 		$request->addResultLoop('plays_loop', $i, 'id', $id);
 		$request->addResultLoop('plays_loop', $i, 'plays', $r->{plays}{$id});
 		$i++;
+	}
+	$i = 0;
+	for my $id (@{ $r->{disliked} }) {
+		$request->addResultLoop('disliked_loop', $i++, 'id', $id);
 	}
 	$request->setStatusDone();
 }

@@ -114,11 +114,13 @@ from that same run:
   the current track, or add it to the end. "New mix" asks again; MusicIP mixes
   are random, so each one is different.
 - **Fresh only** (needs TrackStat) hides tracks from a draft that you've played
-  more than a set number of times (2 by default; both the switch and the
-  number are remembered in the browser). Toggling it is instant. If the filter
+  more than a set number of times (2 by default). The switch and the number are
+  stored on the server by the plugin (`mixdesk fresh` / `setfresh`), so they
+  hold across devices and visits, and Don't Stop The Music follows them too
+  (see the patch below). Toggling it in a draft is instant. If the filter
   thins a mix out, Mixdesk asks MusicIP for more, up to three extra times. Play
   counts come from a read-only `mixdesk statplays` query, so after updating the
-  app, restart LMS once.
+  app, restart LMS once. Tracks rated 1 star are always left out of mixes.
 - **Spouse mode** leaves chosen artists out of mixes. The switch and the artist
   list (picked by search, or from the artists in the draft on screen) are
   stored on the server by the plugin, so they hold across devices and visits.
@@ -141,7 +143,16 @@ from that same run:
   from a script the image runs at container start, such as `custom-init.sh`,
   since `/lms` resets with the container. Mixdesk doesn't patch LMS itself.
   Without the patch, spouse mode
-  still filters drafts but not what the queue adds on its own. Turning it off
+  still filters drafts but not what the queue adds on its own.
+
+  The same script's second step does this for Fresh only: it reads the plugin's
+  `fresh` and `fresh_max` prefs and skips tracks TrackStat has played more than
+  that many times (never the seed), and tracks rated 1 star whether or not
+  Fresh only is on, through the same top-up. It does nothing when TrackStat's
+  tables or the Mixdesk plugin are missing, and runs after the artist step, so
+  one run brings an older patched `Plugin.pm` up to date. Applying it needs the
+  container restarted, not just LMS, since `custom-init.sh` runs at container
+  start. Turning it off
   in an open draft brings nothing back, since MusicIP already left the tracks
   out; "New mix" does.
 - **Stats** (desktop only, needs TrackStat) charts what TrackStat has

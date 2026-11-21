@@ -1,9 +1,13 @@
 #!/bin/sh
 
-# Spouse mode, for Don't Stop The Music and every other MusicIP mix.
+# Spouse mode and Fresh only, for Don't Stop The Music and every other MusicIP mix.
 #
 # Patches LMS's MusicIP plugin so getMix leaves out the artists chosen in
-# Mixdesk's spouse mode, next to the plugin's genre filter. The artists live in
+# Mixdesk's spouse mode, next to the plugin's genre filter. A second step then
+# leaves out tracks Fresh only would hide (played more than the chosen number
+# of times, from Mixdesk's prefs fresh and fresh_max) and tracks rated 1 star,
+# using TrackStat's tables through Plugins::Mixdesk::Stats::unwanted. With
+# Mixdesk or TrackStat absent that step does nothing. The artists live in
 # the Mixdesk plugin's prefs (plugin.mixdesk: spouse on/off, spouse_artists
 # names), which is all the patch reads, so with Mixdesk absent the pref is empty
 # and nothing changes. A mix's seed tracks are kept, and the genre filter's
@@ -22,17 +26,39 @@ set -u
 PLUGIN_DIR=${1:-/lms/Slim/Plugin/MusicMagic}
 file=$PLUGIN_DIR/Plugin.pm
 
+# Each step checks for its own marker, so a Plugin.pm patched by an earlier
+# version of this script gets only the steps it lacks.
+status=0
+
 if [ ! -f "$file" ]; then
     echo "MusicMagic: $file not found"
     exit 1
-elif grep -q '_trackHasExcludedArtist' "$file"; then
-    echo "MusicMagic: Plugin.pm spouse artists already patched"
-    exit 0
 elif ! grep -q '_trackHasExcludedGenre' "$file"; then
-    echo "MusicMagic: WARNING Plugin.pm has no genre filter to extend, skipping spouse artists"
+    echo "MusicMagic: WARNING Plugin.pm has no genre filter to extend, skipping"
     exit 1
 fi
 
+# Runs a Perl patch script ($1, file) on Plugin.pm, swapping the result in only
+# if every anchor was found. $2 names the step, $3 is the marker it leaves.
+apply() {
+    if perl -0777 -p "$1" < "$file" > "$file.new"; then
+        mv "$file.new" "$file"
+    else
+        rm -f "$file.new"
+    fi
+    rm -f "$1"
+
+    if grep -q "$3" "$file"; then
+        echo "MusicMagic: Plugin.pm $2 patched OK"
+    else
+        echo "MusicMagic: WARNING Plugin.pm $2 patch failed"
+        status=1
+    fi
+}
+
+if grep -q '_trackHasExcludedArtist' "$file"; then
+    echo "MusicMagic: Plugin.pm spouse artists already patched"
+else
 echo "MusicMagic: Patching Plugin.pm for spouse artists..."
 script=$(mktemp)
 cat > "$script" <<'PERL'
@@ -83,17 +109,65 @@ patch(q~sub musicmagic_moods {~, q~sub _trackHasExcludedArtist {
 sub musicmagic_moods {~);
 PERL
 
-# Written aside and swapped in only if every anchor was found
-if perl -0777 -p "$script" < "$file" > "$file.new"; then
-    mv "$file.new" "$file"
-else
-    rm -f "$file.new"
+apply "$script" "spouse artists" '_trackHasExcludedArtist'
 fi
-rm -f "$script"
 
-if grep -q '_trackHasExcludedArtist' "$file"; then
-    echo "MusicMagic: Plugin.pm spouse artists patched OK"
+# --- Fresh only and 1-star -----------------------------------------------------
+
+if grep -q '_trackIsUnwanted' "$file"; then
+    echo "MusicMagic: Plugin.pm fresh filter already patched"
+elif ! grep -q '_trackHasExcludedArtist' "$file"; then
+    echo "MusicMagic: WARNING Plugin.pm has no spouse artists patch to extend, skipping fresh filter"
+    status=1
 else
-    echo "MusicMagic: WARNING Plugin.pm spouse artists patch failed"
-    exit 1
+echo "MusicMagic: Patching Plugin.pm for the fresh filter..."
+script=$(mktemp)
+cat > "$script" <<'PERL'
+sub patch {
+	my ($find, $new) = @_;
+	my $i = index($_, $find);
+	die "fresh filter: anchor not found: $find\n" if $i < 0;
+	substr($_, $i, length $find) = $new;
+}
+
+patch(q~	my %seedPaths = map { $_ => 1 } @ids;
+~, q~	my %seedPaths = map { $_ => 1 } @ids;
+
+	# Fresh only and 1-star, from TrackStat's tables through the Mixdesk plugin. Both
+	# have to be there; $freshMax stays undef while the switch is off (1-star still applies).
+	my $freshDbh = eval {
+		require Plugins::Mixdesk::Stats;
+		my $dbh = Slim::Schema->dbh;
+		Plugins::Mixdesk::Stats::available($dbh) ? $dbh : undef;
+	};
+	my $freshMax = $freshDbh && $spouse->get('fresh') ? $spouse->get('fresh_max') : undef;
+	$freshMax = 2 if $freshDbh && $spouse->get('fresh') && !defined $freshMax;
+~);
+
+patch(q~my $canTopUp = (%genreFilterHash || %artistFilterHash) && $requestedSize~, q~my $canTopUp = (%genreFilterHash || %artistFilterHash || $freshDbh) && $requestedSize~);
+
+patch(q~				next;
+			}
+
+			push @mix, $url;~, q~				next;
+			}
+
+			if ($freshDbh && !$seedPaths{$songs[$j]} && _trackIsUnwanted($freshDbh, $url, $freshMax)) {
+				next;
+			}
+
+			push @mix, $url;~);
+
+patch(q~sub musicmagic_moods {~, q~sub _trackIsUnwanted {
+	my ($dbh, $url, $max) = @_;
+
+	# A track TrackStat can't answer for is kept
+	return eval { Plugins::Mixdesk::Stats::unwanted($dbh, $url, max => $max) } ? 1 : 0;
+}
+
+sub musicmagic_moods {~);
+PERL
+apply "$script" "fresh filter" '_trackIsUnwanted'
 fi
+
+exit $status

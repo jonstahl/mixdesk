@@ -264,4 +264,68 @@ sub plays {
 	return { map { $_->[0] => $_->[1] } @$rows };
 }
 
+=head2 disliked($dbh, ids => [TRACK_ID, ...])
+
+Which of the given tracks are rated 1 star, as a list of track ids. Mixes
+leave these out (see unwanted, which answers the same for one URL).
+
+=cut
+
+sub disliked {
+	my ($dbh, %o) = @_;
+	my @ids = grep { /^-?\d+$/ } @{ $o{ids} || [] };
+	return [] unless @ids;
+
+	my $in = join ',', map { int } @ids;
+	my $rated = RATED;
+	my $rows = $dbh->selectall_arrayref(
+		"SELECT t.id
+		   FROM tracks t JOIN persistentdb.track_statistics s ON s.url = t.url
+		  WHERE t.id IN ($in)
+		  GROUP BY t.id
+		 HAVING MAX(s.rating) >= $rated AND (MAX(s.rating) + 10) / 20 = 1
+		  ORDER BY t.id"
+	);
+
+	return [ map { $_->[0] } @$rows ];
+}
+
+=head2 available($dbh)
+
+True when TrackStat's tables are there, whether or not they hold anything yet.
+
+=cut
+
+sub available {
+	my $dbh = shift;
+	for my $table (qw(track_history track_statistics)) {
+		my $sth = $dbh->prepare("SELECT 1 FROM persistentdb.$table LIMIT 1") or return 0;
+		$sth->execute or return 0;
+		$sth->finish;
+	}
+	return 1;
+}
+
+=head2 unwanted($dbh, $url, max => N)
+
+Whether a mix should leave this track (by URL) out: it's rated 1 star, or,
+when `max` is given, it has been played more than `max` times (so 0 leaves
+out every track that has ever been played). This is what the patched MusicIP
+getMix asks, to give Don't Stop The Music the same Fresh only and 1-star rules
+as the app. Dies when TrackStat's tables are missing; callers wrap it in an eval.
+
+=cut
+
+sub unwanted {
+	my ($dbh, $url, %o) = @_;
+
+	my ($rating) = $dbh->selectrow_array('SELECT MAX(rating) FROM persistentdb.track_statistics WHERE url = ?', undef, $url);
+	return 1 if defined $rating && $rating >= RATED && int(($rating + 10) / 20) == 1;
+
+	return 0 unless defined $o{max};
+
+	my ($plays) = $dbh->selectrow_array('SELECT COUNT(*) FROM persistentdb.track_history WHERE url = ? AND played > 0', undef, $url);
+	return $plays > $o{max} ? 1 : 0;
+}
+
 1;
