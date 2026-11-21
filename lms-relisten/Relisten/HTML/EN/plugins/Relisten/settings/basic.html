@@ -9,6 +9,12 @@
 			<input type="radio" [% IF prefs.pref_format == 'mp3' %]checked="1" [% END %]name="pref_format" id="format_mp3" value="mp3" />
 			<label for="format_mp3">[% "PLUGIN_RELISTEN_FORMAT_MP3" | string %]</label>
 		[% END %]
+		[% WRAPPER settingGroup title="PLUGIN_RELISTEN_MAX_RATE" desc="PLUGIN_RELISTEN_MAX_RATE_DESC" %]
+			[% FOREACH opt IN [ [0, 'PLUGIN_RELISTEN_MAX_RATE_NONE'], [96000, 'PLUGIN_RELISTEN_MAX_RATE_96'], [48000, 'PLUGIN_RELISTEN_MAX_RATE_48'], [44100, 'PLUGIN_RELISTEN_MAX_RATE_44'] ] %]
+			<input type="radio" [% IF (prefs.pref_max_rate || 0) == opt.0 %]checked="1" [% END %]name="pref_max_rate" id="max_rate_[% opt.0 %]" value="[% opt.0 %]" />
+			<label for="max_rate_[% opt.0 %]">[% opt.1 | string %]</label><br />
+			[% END %]
+		[% END %]
 	[% END %]
 
 [% PROCESS settings/footer.html %]

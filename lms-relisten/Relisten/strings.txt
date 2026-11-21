@@ -57,3 +57,21 @@ PLUGIN_RELISTEN_FAVORITED
 
 PLUGIN_RELISTEN_UNFAVORITED
 	EN	%s removed from favorites
+
+PLUGIN_RELISTEN_MAX_RATE
+	EN	Maximum sample rate for 24-bit FLAC
+
+PLUGIN_RELISTEN_MAX_RATE_DESC
+	EN	For players or receivers that can't take high sample rates, such as one whose optical input stops at 96 kHz. A 24-bit recording above this plays as MP3 instead. 16-bit recordings are never limited.
+
+PLUGIN_RELISTEN_MAX_RATE_NONE
+	EN	192 kHz (no limit)
+
+PLUGIN_RELISTEN_MAX_RATE_96
+	EN	96 kHz
+
+PLUGIN_RELISTEN_MAX_RATE_48
+	EN	48 kHz
+
+PLUGIN_RELISTEN_MAX_RATE_44
+	EN	44.1 kHz

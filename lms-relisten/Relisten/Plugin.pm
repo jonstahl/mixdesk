@@ -11,6 +11,11 @@ package Plugins::Relisten::Plugin;
 # (flac_type), so the pref orders a show's sources, and a source plays its
 # FLAC when it has one. Sources with no FLAC (many older ones) play their MP3.
 #
+# The "max_rate" pref (0 for no limit) is for players that can't take high
+# sample rates, e.g. a receiver whose optical input stops at 96 kHz. A source
+# only says it is 24-bit, not its rate, so a 24-bit source's rate is read
+# from its first track's FLAC header; over the limit, the source plays its MP3.
+#
 # Favorite artists (a plugin pref, shared by every player) are listed first
 # in the root menu; an artist's own menu has the add/remove entry.
 #
@@ -36,6 +41,9 @@ my $API = 'https://api.relisten.net/api/v2';
 
 my $prefs = preferences('plugin.relisten');
 
+# Sample rate of a FLAC file by URL, read once from its header.
+my %rates;
+
 my $log = Slim::Utils::Log->addLogCategory({
 	category     => 'plugin.relisten',
 	defaultLevel => 'WARN',
@@ -45,7 +53,7 @@ my $log = Slim::Utils::Log->addLogCategory({
 sub initPlugin {
 	my $class = shift;
 
-	$prefs->init({ format => 'flac16', favorites => [] });
+	$prefs->init({ format => 'flac16', max_rate => 0, favorites => [] });
 
 	require Plugins::Relisten::Settings;
 	Plugins::Relisten::Settings->new;
@@ -380,13 +388,72 @@ sub sourceList {
 
 # --- tracks ---
 
+# The sample rate of a FLAC file, from the STREAMINFO block in its first 42
+# bytes: 4 for "fLaC", 4 for the block header, then 34 of data with the rate
+# in the top 20 bits of bytes 10-12. $cb gets the rate, or undef if unreadable.
+sub flacRate {
+	my ($url, $cb) = @_;
+
+	return $cb->($rates{$url}) if $rates{$url};
+
+	Slim::Networking::SimpleAsyncHTTP->new(
+		sub {
+			my $body = shift->content;
+			my $rate;
+
+			if (defined $body && length($body) >= 21 && substr($body, 0, 4) eq 'fLaC') {
+				my @b = unpack('C*', substr($body, 18, 3));
+				$rate = ($b[0] << 12) | ($b[1] << 4) | ($b[2] >> 4);
+			}
+
+			$log->warn("No FLAC header at $url") unless $rate;
+			$rates{$url} = $rate if $rate;
+			$cb->($rate);
+		},
+		sub {
+			$log->warn("Could not read FLAC header at $url: " . ($_[1] || 'unknown'));
+			$cb->();
+		},
+		{ timeout => 20 },
+	)->get($url, Range => 'bytes=0-41');
+}
+
+# Calls $cb with whether a source's FLAC is allowed: always, unless a rate
+# limit is set and the source is 24-bit. A rate that can't be read counts as
+# too high, since playing it would likely be silent.
+sub flacAllowed {
+	my ($src, $cb) = @_;
+
+	my $max = $prefs->get('max_rate') || 0;
+
+	return $cb->(1) unless $max && ($src->{flac_type} || '') eq 'Flac24Bit';
+
+	my ($first) = grep { $_ } map { $_->{flac_url} } map { @{ $_->{tracks} || [] } } @{ $src->{sets} || [] };
+
+	return $cb->(0) unless $first;
+
+	flacRate($first, sub {
+		my $rate = shift;
+		$cb->($rate && $rate <= $max ? 1 : 0);
+	});
+}
+
 sub tracks {
 	my ($client, $cb, $args, $pt) = @_;
+
+	my $src = $pt->{source};
+
+	return trackList($client, $cb, $pt, 0) if playFormat($src) eq 'mp3';
+
+	flacAllowed($src, sub { trackList($client, $cb, $pt, shift) });
+}
+
+sub trackList {
+	my ($client, $cb, $pt, $flac) = @_;
 
 	my $src    = $pt->{source};
 	my $artist = $pt->{name};
 	my $album  = joined($src->{display_date}, ($src->{venue} || {})->{name});
-	my $flac   = playFormat($src) ne 'mp3';
 
 	my @items;
 	for my $set (@{ $src->{sets} || [] }) {

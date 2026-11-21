@@ -1,7 +1,8 @@
 package Plugins::Relisten::Settings;
 
-# The plugin's page under Settings -> Manage Plugins -> Relisten. One option,
-# the audio format to stream; Plugin.pm reads it each time a track list is built.
+# The plugin's page under Settings -> Manage Plugins -> Relisten. Two options:
+# the audio format to stream and the highest sample rate to send a player;
+# Plugin.pm reads them each time a track list is built.
 
 use strict;
 use base qw(Slim::Web::Settings);
@@ -19,7 +20,7 @@ sub page {
 }
 
 sub prefs {
-	return ($prefs, 'format');
+	return ($prefs, 'format', 'max_rate');
 }
 
 1;
