@@ -2032,3 +2032,203 @@ input[type='range'] {
 .draft-tune {
   flex-wrap: wrap;
 }
+
+/* ---- live recordings ---------------------------------------------------------------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.chip small {
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip:hover {
+  border-color: var(--accent);
+  background: var(--deck-hi);
+}
+
+.shelf-sub {
+  margin: 20px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--faint);
+}
+
+.live-list,
+.live-shows,
+.live-sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.live-list a,
+.live-show a {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.live-list a {
+  grid-template-columns: 6.5rem minmax(0, 12rem) minmax(0, 1fr);
+}
+
+.live-list a:hover .live-what,
+.live-show a:hover .live-what {
+  color: var(--accent);
+}
+
+.live-when {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-what {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-where {
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-badges {
+  display: flex;
+  gap: 12px;
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-badges b {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.live-show {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-show a {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-acts {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* A mouse can reveal the buttons on hover; touch always shows them. */
+@media (hover: hover) {
+  .live-acts {
+    opacity: 0;
+  }
+
+  .live-show:hover .live-acts,
+  .live-show:focus-within .live-acts {
+    opacity: 1;
+  }
+}
+
+.live-sources li + li {
+  margin-top: 6px;
+}
+
+.live-source {
+  display: grid;
+  grid-template-columns: 3rem 6rem 5rem 8.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+}
+
+.live-source:hover {
+  background: var(--deck-hi);
+}
+
+.live-source.is-picked {
+  border-color: var(--accent);
+  background: var(--wash);
+}
+
+.live-kind {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.live-rating,
+.live-length {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-format {
+  color: var(--dim);
+}
+
+.live-notes {
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-total {
+  margin: 20px 0 6px;
+}
+
+@media (max-width: 700px) {
+  .live-list a,
+  .live-show a {
+    grid-template-columns: 5.2rem minmax(0, 1fr);
+  }
+
+  .live-list .live-where,
+  .live-show .live-where,
+  .live-show .live-badges {
+    grid-column: 2;
+  }
+
+  .live-source {
+    grid-template-columns: 3rem 1fr 1fr;
+  }
+
+  .live-source .live-format,
+  .live-source .live-notes {
+    grid-column: 1 / -1;
+  }
+}

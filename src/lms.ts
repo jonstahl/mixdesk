@@ -615,3 +615,136 @@ export async function dropDisliked(tracks: Track[]): Promise<Track[]> {
 }
 
 export const setRating =(p: string, trackId: number, stars: number) => rpc(p, ['trackstat', 'setrating', trackId, stars])
+
+// --- Live recordings (Relisten) -----------------------------------------------------
+
+// The Relisten plugin answers these itself, in the format and sample rate the
+// server is set to play, so nothing here needs to know about either.
+
+export type LiveArtist = { slug: string; name: string; shows: number; recordings: number; featured: boolean; favorite: boolean }
+export type LiveYear = { year: string; shows: number; rating: number }
+export type LiveShow = {
+  date: string
+  venue: string
+  location: string
+  sbd: boolean
+  sources: number
+  rating: number
+  /** Set only for shows listed across artists (this day in history). */
+  artist?: string
+  name?: string
+}
+export type LiveSource = { id: string; kind: 'SBD' | 'AUD'; rating: number; reviews: number; duration: number; format: 'flac24' | 'flac16' | 'mp3'; notes: string }
+export type LiveTrack = { title: string; duration: number; set: string }
+export type LiveTracks = { source: string; format: LiveSource['format']; limited: boolean; tracks: LiveTrack[] }
+/** What to queue: a show, and a recording of it if not the best. */
+export type LiveTarget = { slug: string; name: string; date: string; source?: string }
+
+type Loop<K extends string, T> = { error?: string } & { [P in K]?: T[] }
+
+async function live<T extends { error?: string }>(cmd: (string | number)[]): Promise<T> {
+  const r = await rpc<T>('', ['relisten', ...cmd])
+  if (r.error) throw new Error(r.error)
+  return r
+}
+
+/** Needs a plugin new enough to answer every query below. */
+export function hasLive(): Promise<boolean> {
+  return cached('has live', async () => {
+    const r = await rpc<{ _can?: number }>('', ['can', 'relisten', 'enqueue', '?'])
+    return r._can === 1
+  }).catch(() => false)
+}
+
+export async function getLiveFavorites(): Promise<{ slug: string; name: string }[]> {
+  const r = await live<Loop<'favorites_loop', { slug: string; name: string }>>(['favorites'])
+  return r.favorites_loop ?? []
+}
+
+export const setLiveFavorite = (slug: string, name: string, on: boolean) =>
+  rpc('', ['relisten', 'setfavorite', `slug:${slug}`, `name:${name}`, `on:${on ? 1 : 0}`])
+
+type RawArtist = Omit<LiveArtist, 'featured' | 'favorite'> & { featured: Num; favorite: Num }
+
+export function getLiveArtists(): Promise<LiveArtist[]> {
+  return cached('live artists', async () => {
+    const r = await live<Loop<'artists_loop', RawArtist>>(['artists'])
+    return (r.artists_loop ?? []).map((a) => ({ ...a, shows: Number(a.shows), recordings: Number(a.recordings), featured: Number(a.featured) === 1, favorite: Number(a.favorite) === 1 }))
+  })
+}
+
+export async function getLiveYears(slug: string): Promise<LiveYear[]> {
+  const r = await live<Loop<'years_loop', Record<keyof LiveYear, Num>>>(['years', `artist:${slug}`])
+  return (r.years_loop ?? []).map((y) => ({ year: String(y.year), shows: Number(y.shows), rating: Number(y.rating) }))
+}
+
+type RawShow = Record<'date' | 'venue' | 'location', string> & Record<'sbd' | 'sources' | 'rating', Num> & { artist?: string; name?: string }
+
+function toShows(r: Loop<'shows_loop', RawShow>): LiveShow[] {
+  return (r.shows_loop ?? []).map((s) => ({
+    date: String(s.date),
+    venue: s.venue,
+    location: s.location,
+    sbd: Number(s.sbd) === 1,
+    sources: Number(s.sources),
+    rating: Number(s.rating),
+    artist: s.artist,
+    name: s.name,
+  }))
+}
+
+export async function getLiveShows(slug: string, filter: { year: string } | { list: 'top' | 'today' }): Promise<LiveShow[]> {
+  const f = 'year' in filter ? `year:${filter.year}` : `list:${filter.list}`
+  return toShows(await live<Loop<'shows_loop', RawShow>>(['shows', `artist:${slug}`, f]))
+}
+
+/** Every artist's shows on this day in history. The list is long, and today's date doesn't change in a session. */
+export function getLiveToday(): Promise<LiveShow[]> {
+  const day = new Date().toDateString()
+  return cached(`live today ${day}`, async () => toShows(await live<Loop<'shows_loop', RawShow>>(['shows', 'list:today'])))
+}
+
+export async function getLiveSources(slug: string, date: string): Promise<{ venue: string; location: string; sources: LiveSource[] }> {
+  type Raw = Record<'id' | 'kind' | 'format' | 'notes', string> & Record<'rating' | 'reviews' | 'duration', Num>
+  const r = await live<Loop<'sources_loop', Raw> & { venue?: string; location?: string }>(['sources', `artist:${slug}`, `date:${date}`])
+  return {
+    venue: r.venue ?? '',
+    location: r.location ?? '',
+    sources: (r.sources_loop ?? []).map((s) => ({
+      id: s.id,
+      kind: s.kind as LiveSource['kind'],
+      rating: Number(s.rating),
+      reviews: Number(s.reviews),
+      duration: Number(s.duration),
+      format: s.format as LiveSource['format'],
+      notes: s.notes,
+    })),
+  }
+}
+
+export async function getLiveTracks(t: LiveTarget): Promise<LiveTracks> {
+  type Raw = { title: string; duration: Num; set: string }
+  const r = await live<Loop<'tracks_loop', Raw> & { source?: string; format?: string; limited?: Num }>([
+    'tracks',
+    `artist:${t.slug}`,
+    `date:${t.date}`,
+    ...(t.source ? [`source:${t.source}`] : []),
+  ])
+  return {
+    source: r.source ?? '',
+    format: (r.format ?? 'mp3') as LiveSource['format'],
+    limited: Number(r.limited) === 1,
+    tracks: (r.tracks_loop ?? []).map((x) => ({ title: x.title, duration: Number(x.duration), set: x.set })),
+  }
+}
+
+/** The plugin asks archive.org about the show first, so this can take a few seconds. */
+export const addLive = (p: string, t: LiveTarget, mode: AddMode) =>
+  rpc(
+    p,
+    ['relisten', 'enqueue', `artist:${t.slug}`, `date:${t.date}`, `name:${t.name}`, `cmd:${mode}`, ...(t.source ? [`source:${t.source}`] : [])],
+    45000,
+  ).then((r) => {
+    if ((r as { error?: string }).error) throw new Error((r as { error: string }).error)
+    return r
+  })

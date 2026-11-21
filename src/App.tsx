@@ -8,6 +8,7 @@ import { Draft, type DraftState, type Fresh } from './Draft'
 import { shownTracks } from './shownTracks'
 import { Search } from './Search'
 import { Library } from './Library'
+import { Live } from './Live'
 import { Settings } from './Settings'
 import { Stats } from './Stats'
 import { useMedia } from './useMedia'
@@ -449,6 +450,17 @@ export default function App() {
     setToast({ text, undo: restore })
   }
 
+  const addLive = (t: lms.LiveTarget, mode: lms.AddMode) => {
+    if (!player) return
+    setSearching(false)
+    // Undo puts the old queue back by library ids; a show in it has none, so it couldn't come back.
+    const restore = mode === 'load' && tracks.every((x) => x.id > 0) ? snapshot() : undefined
+    enqueue(() => lms.addLive(player, t, mode))
+    const what = `${t.name} ${t.date}`
+    const text = mode === 'load' ? `Playing ${what}` : mode === 'insert' ? `${what} plays next` : `Added ${what} to the end`
+    setToast({ text, undo: restore })
+  }
+
   const undo = () => {
     toast?.undo?.()
     setToast(null)
@@ -656,6 +668,8 @@ export default function App() {
           <Settings section={route.section} player={player} onClose={closeSettings} />
         ) : onStats ? (
           statsOn ? <Stats onMix={startDraft} onTrack={addTrack} playing={current?.id} /> : null
+        ) : route.page.startsWith('live') ? (
+          <Live route={route} onLive={addLive} />
         ) : !onQueue ? (
           <Library route={route} onMix={startDraft} onAlbum={addAlbum} onTrack={addTrack} />
         ) : (

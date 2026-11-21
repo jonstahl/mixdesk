@@ -218,16 +218,79 @@ function LibraryHome() {
         <Status {...random} />
         {random.data && <AlbumGrid albums={random.data} show="both" />}
       </section>
+
+      <LiveShelf />
     </>
+  )
+}
+
+/**
+ * Live recordings from Relisten, a link to its pages and what's pinned there:
+ * favorite artists, and their shows from this day in other years. Left out
+ * entirely when the server has no Relisten plugin.
+ */
+function LiveShelf() {
+  const available = useLoad(() => lms.hasLive(), [])
+  const favorites = useLoad(() => (available.data ? lms.getLiveFavorites() : Promise.resolve([])), [available.data])
+  // The day's list is long, so only a favorite's shows are shown here.
+  const today = useLoad(
+    () => (favorites.data?.length ? lms.getLiveToday() : Promise.resolve([])),
+    [favorites.data?.length],
+  )
+  if (!available.data) return null
+
+  const pinned = new Set((favorites.data ?? []).map((f) => f.slug))
+  const shows = (today.data ?? []).filter((s) => s.artist && pinned.has(s.artist)).slice(0, 6)
+
+  return (
+    <section className="shelf live-shelf">
+      <header className="shelf-head">
+        <h2>Live recordings</h2>
+        <a className="text-btn" href={href({ page: 'live' })}>
+          Browse
+        </a>
+      </header>
+      {favorites.data && favorites.data.length > 0 ? (
+        <ul className="chips">
+          {favorites.data.map((f) => (
+            <li key={f.slug}>
+              <a className="chip" href={href({ page: 'liveartist', slug: f.slug, name: f.name })}>
+                {f.name}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="page-note">
+          Shows from Relisten. <a href={href({ page: 'liveartists' })}>Find an artist</a> and favorite them to keep them here.
+        </p>
+      )}
+      {shows.length > 0 && (
+        <>
+          <h3 className="shelf-sub">On this day</h3>
+          <ul className="live-list">
+            {shows.map((s) => (
+              <li key={s.artist + s.date}>
+                <a href={href({ page: 'liveshow', slug: s.artist!, date: s.date, name: s.name ?? '' })}>
+                  <span className="live-when">{s.date}</span>
+                  <span className="live-what">{s.name}</span>
+                  <span className="live-where">{[s.venue, s.location].filter(Boolean).join(', ')}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   )
 }
 
 // --- indexes -------------------------------------------------------------------------
 
-type IndexItem = { key: string | number; label: string; textkey?: string; route: Route }
+export type IndexItem = { key: string | number; label: string; textkey?: string; route: Route }
 
 /** A book-style index: names in columns under their initial, with a filter box. */
-function BookIndex({ items, noun }: { items: IndexItem[]; noun: string }) {
+export function BookIndex({ items, noun }: { items: IndexItem[]; noun: string }) {
   const [filter, setFilter] = useState('')
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase()
