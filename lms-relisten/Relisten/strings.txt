@@ -1,0 +1,59 @@
+PLUGIN_RELISTEN
+	EN	Relisten
+
+PLUGIN_RELISTEN_DESC
+	EN	Browse and play live concert recordings from the Live Music Archive and other sources through Relisten.
+
+PLUGIN_RELISTEN_FEATURED
+	EN	Featured artists
+
+PLUGIN_RELISTEN_ALL_ARTISTS
+	EN	All artists
+
+PLUGIN_RELISTEN_SEARCH
+	EN	Search
+
+PLUGIN_RELISTEN_TODAY
+	EN	Today in history
+
+PLUGIN_RELISTEN_TOP
+	EN	Top rated shows
+
+PLUGIN_RELISTEN_BY_YEAR
+	EN	Browse by year
+
+PLUGIN_RELISTEN_NO_RESULTS
+	EN	Nothing found
+
+PLUGIN_RELISTEN_ERROR
+	EN	Could not reach Relisten
+
+PLUGIN_RELISTEN_FORMAT
+	EN	Audio format
+
+PLUGIN_RELISTEN_FORMAT_DESC
+	EN	The version of each recording to prefer. It also orders a show's recordings, with the preferred format first.
+
+PLUGIN_RELISTEN_FORMAT_FLAC24
+	EN	FLAC 24-bit, then FLAC 16-bit, then MP3
+
+PLUGIN_RELISTEN_FORMAT_FLAC16
+	EN	FLAC 16-bit, then FLAC 24-bit, then MP3
+
+PLUGIN_RELISTEN_FORMAT_MP3
+	EN	MP3 only
+
+PLUGIN_RELISTEN_OTHER_SOURCES
+	EN	Other recordings (%d)
+
+PLUGIN_RELISTEN_FAVORITE
+	EN	Add to favorites
+
+PLUGIN_RELISTEN_UNFAVORITE
+	EN	Remove from favorites
+
+PLUGIN_RELISTEN_FAVORITED
+	EN	%s added to favorites
+
+PLUGIN_RELISTEN_UNFAVORITED
+	EN	%s removed from favorites

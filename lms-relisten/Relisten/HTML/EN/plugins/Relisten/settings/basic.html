@@ -1,0 +1,14 @@
+[% PROCESS settings/header.html %]
+
+	[% WRAPPER settingSection %]
+		[% WRAPPER settingGroup title="PLUGIN_RELISTEN_FORMAT" desc="PLUGIN_RELISTEN_FORMAT_DESC" %]
+			<input type="radio" [% IF prefs.pref_format == 'flac24' %]checked="1" [% END %]name="pref_format" id="format_flac24" value="flac24" />
+			<label for="format_flac24">[% "PLUGIN_RELISTEN_FORMAT_FLAC24" | string %]</label><br />
+			<input type="radio" [% IF prefs.pref_format != 'flac24' && prefs.pref_format != 'mp3' %]checked="1" [% END %]name="pref_format" id="format_flac16" value="flac16" />
+			<label for="format_flac16">[% "PLUGIN_RELISTEN_FORMAT_FLAC16" | string %]</label><br />
+			<input type="radio" [% IF prefs.pref_format == 'mp3' %]checked="1" [% END %]name="pref_format" id="format_mp3" value="mp3" />
+			<label for="format_mp3">[% "PLUGIN_RELISTEN_FORMAT_MP3" | string %]</label>
+		[% END %]
+	[% END %]
+
+[% PROCESS settings/footer.html %]
