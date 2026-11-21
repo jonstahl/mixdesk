@@ -55,6 +55,9 @@ sub initPlugin {
 
 	$prefs->init({ format => 'flac16', max_rate => 0, favorites => [] });
 
+	require Plugins::Relisten::Cli;
+	Plugins::Relisten::Cli->init;
+
 	require Plugins::Relisten::Settings;
 	Plugins::Relisten::Settings->new;
 
@@ -104,15 +107,20 @@ sub artistLink {
 	};
 }
 
+sub setFavorite {
+	my ($slug, $name, $on) = @_;
+
+	my @list = grep { $_->{slug} ne $slug } favorites();
+	push @list, { slug => $slug, name => $name } if $on;
+
+	$prefs->set('favorites', \@list);
+}
+
 sub toggleFavorite {
 	my ($client, $cb, $args, $pt) = @_;
 
-	my $slug = $pt->{slug};
-	my @list = favorites();
-	my $was  = isFavorite($slug);
-
-	@list = $was ? grep { $_->{slug} ne $slug } @list : (@list, { slug => $slug, name => $pt->{name} });
-	$prefs->set('favorites', \@list);
+	my $was = isFavorite($pt->{slug});
+	setFavorite($pt->{slug}, $pt->{name}, !$was);
 
 	$cb->({
 		nextWindow => 'refresh',
@@ -438,44 +446,68 @@ sub flacAllowed {
 	});
 }
 
-sub tracks {
-	my ($client, $cb, $args, $pt) = @_;
+# The tracks of a source as they will play under the format and rate prefs:
+# $cb gets a list of {title, duration, set, url, position} and the format used
+# ('flac24', 'flac16' or 'mp3'), which is 'mp3' when a FLAC was set aside.
+sub resolvedTracks {
+	my ($src, $cb) = @_;
 
-	my $src = $pt->{source};
+	my $build = sub {
+		my $flac = shift;
+		my @out;
 
-	return trackList($client, $cb, $pt, 0) if playFormat($src) eq 'mp3';
+		for my $set (@{ $src->{sets} || [] }) {
+			for my $t (sort { $a->{track_position} <=> $b->{track_position} } @{ $set->{tracks} || [] }) {
+				my $url = ($flac && $t->{flac_url}) || $t->{mp3_url} or next;
 
-	flacAllowed($src, sub { trackList($client, $cb, $pt, shift) });
+				push @out, {
+					title    => $t->{title},
+					duration => $t->{duration},
+					set      => $set->{name},
+					url      => $url,
+					position => scalar(@out) + 1,
+				};
+			}
+		}
+
+		$cb->(\@out, $flac ? playFormat($src) : 'mp3');
+	};
+
+	return $build->(0) if playFormat($src) eq 'mp3';
+
+	flacAllowed($src, $build);
 }
 
-sub trackList {
-	my ($client, $cb, $pt, $flac) = @_;
+sub tracks {
+	my ($client, $cb, $args, $pt) = @_;
 
 	my $src    = $pt->{source};
 	my $artist = $pt->{name};
 	my $album  = joined($src->{display_date}, ($src->{venue} || {})->{name});
 
-	my @items;
-	for my $set (@{ $src->{sets} || [] }) {
-		for my $t (sort { $a->{track_position} <=> $b->{track_position} } @{ $set->{tracks} || [] }) {
-			my $url = ($flac && $t->{flac_url}) || $t->{mp3_url} or next;
+	resolvedTracks($src, sub {
+		my $list = shift;
 
-			push @items, {
-				name     => $t->{title},
-				line2    => joined($set->{name}, clock($t->{duration})),
-				type     => 'audio',
-				url      => $url,
-				play     => $url,
-				on_select => 'play',
-				duration => $t->{duration},
-				artist   => $artist,
-				album    => $album,
-			};
-		}
-	}
+		return empty($client, $cb) unless @$list;
 
-	return empty($client, $cb) unless @items;
-	$cb->({ items => \@items });
+		$cb->({
+			items => [
+				map {
+					{
+						name      => $_->{title},
+						line2     => joined($_->{set}, clock($_->{duration})),
+						type      => 'audio',
+						url       => $_->{url},
+						play      => $_->{url},
+						on_select => 'play',
+						duration  => $_->{duration},
+						artist    => $artist,
+						album     => $album,
+					}
+				} @$list
+			],
+		});
+	});
 }
 
 # --- today in history ---

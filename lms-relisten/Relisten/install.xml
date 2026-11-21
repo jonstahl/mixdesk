@@ -3,7 +3,7 @@
 	<id>6b24243a-f354-40e9-ba2c-d52234e195f0</id>
 	<name>PLUGIN_RELISTEN</name>
 	<module>Plugins::Relisten::Plugin</module>
-	<version>0.6.0</version>
+	<version>0.7.0</version>
 	<description>PLUGIN_RELISTEN_DESC</description>
 	<creator>Jon Stahl</creator>
 	<icon>plugins/Relisten/html/images/icon.png</icon>
