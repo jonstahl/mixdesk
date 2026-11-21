@@ -21,6 +21,10 @@ import { PlayerPicker } from './PlayerPicker'
 const PLAYER_KEY = 'mixdesk.player'
 const LEAVE_MS = 160
 const CURSOR_IDLE_MS = 4000
+// How soon to ask for the players again when LMS didn't answer, and how often
+// to look for players that have come or gone.
+const PLAYERS_RETRY_MS = 3000
+const PLAYERS_REFRESH_MS = 30000
 
 type Toast = { text: string; undo?: () => void; ms?: number }
 
@@ -32,7 +36,7 @@ function readSaved(key: string) {
   }
 }
 
-// Every new mix starts here, whatever the last one was set to.
+// Used until the server's setting arrives, and when its plugin predates the setting.
 const FRESH_DEFAULT: Fresh = { on: true, max: 2 }
 // Stop after this many extra MusicIP calls to refill a mix the filter thinned out.
 const TOP_UPS = 3
@@ -85,8 +89,29 @@ export default function App() {
   useEffect(() => {
     freshRef.current = fresh
   }, [fresh])
-  // Unlike Fresh only, spouse mode is kept on the server: it stays as set across
-  // mixes, visits and devices, and the server applies it to queue refills too.
+  useEffect(() => {
+    lms
+      .hasFresh()
+      .then((ok) => (ok ? lms.getFresh() : null))
+      .then((f) => {
+        if (!f) return
+        freshRef.current = f
+        setFresh(f)
+      })
+      .catch(() => {})
+  }, [])
+  const changeFresh = (next: Fresh) => {
+    const was = freshRef.current
+    freshRef.current = next
+    setFresh(next)
+    lms.setFresh(next).catch(() => {
+      freshRef.current = was
+      setFresh(was)
+      setToast({ text: "Couldn't save Fresh only to the server" })
+    })
+  }
+  // Fresh only and spouse mode are kept on the server: they stay as set across
+  // mixes, visits and devices, and the server applies them to queue refills too.
   const [spouse, setSpouseState] = useState<Spouse>({ on: false, artists: [] })
   const [canSpouse, setCanSpouse] = useState(false)
   const spouseRef = useRef(spouse)
@@ -114,10 +139,6 @@ export default function App() {
       setToast({ text: "Couldn't save spouse mode to the server" })
     })
   }
-  const draftSeed = useRef<Seed | null>(null)
-  useEffect(() => {
-    draftSeed.current = draft?.seed ?? null
-  }, [draft])
   const [canCount, setCanCount] = useState(false)
   useEffect(() => {
     lms.hasPlayCounts().then(setCanCount)
@@ -137,7 +158,10 @@ export default function App() {
     setSearching(true)
   }
   const [toast, setToast] = useState<Toast | null>(null)
+  // The slider's own value while it's being moved; null hands it back to the player's.
   const [volume, setVolumeState] = useState<number | null>(null)
+  const volTimer = useRef(0)
+  const [playersError, setPlayersError] = useState<string | null>(null)
 
   // Queue edits run one at a time so indices stay valid between them.
   const chain = useRef<Promise<unknown>>(Promise.resolve())
@@ -152,14 +176,67 @@ export default function App() {
     [refresh],
   )
 
+  // Keeps asking until LMS answers, then looks again now and then so a player
+  // switched on later turns up.
   useEffect(() => {
-    lms.getPlayers().then((ps) => {
-      setPlayers(ps)
-      const saved = readSaved(PLAYER_KEY)
-      const pick = ps.find((p) => p.playerid === saved) ?? ps.find((p) => p.connected) ?? ps[0]
-      if (pick) setPlayer(pick.playerid)
-    })
+    let cancelled = false
+    let loaded = false
+    let failed = false
+    let timer = 0
+    const load = async () => {
+      try {
+        const ps = await lms.getPlayers()
+        if (cancelled) return
+        // Everything asked of LMS at startup failed too (what the plugins can
+        // do, the saved settings), so start again now that it's there.
+        if (failed) return location.reload()
+        loaded = true
+        setPlayers(ps)
+        setPlayersError(null)
+        const saved = readSaved(PLAYER_KEY)
+        const pick = ps.find((p) => p.playerid === saved) ?? ps.find((p) => p.connected) ?? ps[0]
+        if (pick) setPlayer((cur) => cur ?? pick.playerid)
+        timer = window.setTimeout(load, ps.length ? PLAYERS_REFRESH_MS : PLAYERS_RETRY_MS)
+      } catch (e) {
+        if (cancelled) return
+        // Once the app is up, the status poll reports an outage and recovers by itself.
+        if (!loaded) {
+          failed = true
+          setPlayersError(e instanceof Error ? e.message : String(e))
+        }
+        timer = window.setTimeout(load, PLAYERS_RETRY_MS)
+      }
+    }
+    load()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [])
+
+  // The slider's value belongs to the player it was moved for.
+  const choosePlayer = (id: string) => {
+    clearTimeout(volTimer.current)
+    setVolumeState(null)
+    setPlayer(id)
+  }
+
+  const changeVolume = (v: number) => {
+    setVolumeState(v)
+    clearTimeout(volTimer.current)
+    volTimer.current = window.setTimeout(() => {
+      if (!player) return
+      lms
+        .setVolume(player, v)
+        .catch(() => {})
+        .then(() => {
+          // Hand the slider back to the player's own volume, so changes made
+          // elsewhere show, unless it has been moved again since.
+          patch({ volume: v })
+          setVolumeState((cur) => (cur === v ? null : cur))
+        })
+    }, 120)
+  }
 
   // Variety can be set per player, so it's read again when the player changes.
   useEffect(() => {
@@ -241,7 +318,8 @@ export default function App() {
     if (!tr || !player || leaving.has(i)) return
     setLeaving((s) => new Set(s).add(i))
     setTimeout(() => {
-      enqueue(() => lms.removeAt(player, i)).then(() =>
+      // By track, not just position: an earlier cut still on its way shifts the rows below it.
+      enqueue(() => lms.removeTrack(player, tr.id, i)).then(() =>
         setLeaving((s) => {
           const n = new Set(s)
           n.delete(i)
@@ -274,7 +352,7 @@ export default function App() {
     if (!player || cur === 0) return
     const n = cur
     const restore = snapshot()
-    enqueue(() => lms.clearPlayed(player, n))
+    enqueue(() => lms.clearPlayed(player, tracks, n))
     setSelected(null)
     setToast({ text: `Cleared ${n} played tracks`, undo: restore })
   }
@@ -286,26 +364,21 @@ export default function App() {
       if (!player) return
       setSearching(false)
       setDraftSel(0)
-      // Rerolls keep the Fresh only choice; a new seed resets it.
-      if (seed !== draftSeed.current) {
-        freshRef.current = FRESH_DEFAULT
-        setFresh(FRESH_DEFAULT)
-      }
       setDraft((d) => (d && d.seed === seed ? { ...d, loading: true } : { seed, tracks: [], loading: true }))
       try {
-        let mix = await lms.dropDisliked(await lms.previewMix(player, seed))
         // Play counts are fetched even with the filter off, so turning it on is instant.
-        let plays = canCount ? await lms.getPlayCounts(mix.map((t) => t.id)).catch(() => undefined) : undefined
+        let { tracks: mix, plays } = await lms.vetMix(await lms.previewMix(player, seed), canCount)
         if ((plays && freshRef.current.on) || spouseRef.current.on) {
           // The filters thin the mix, so ask again for more, up to a few times.
           const want = mix.length
           for (let n = 0; n < TOP_UPS; n++) {
             if (shownTracks({ seed, tracks: mix, plays, loading: false }, freshRef.current, spouseRef.current).length >= want) break
             const have = new Set(mix.map((t) => String(t.id)))
-            const more = (await lms.dropDisliked(await lms.previewMix(player, seed))).filter((t) => !have.has(String(t.id)))
-            if (!more.length) break
-            mix = [...mix, ...more]
-            if (plays) plays = { ...plays, ...(await lms.getPlayCounts(more.map((t) => t.id))) }
+            const extra = (await lms.previewMix(player, seed)).filter((t) => !have.has(String(t.id)))
+            const more = await lms.vetMix(extra, canCount)
+            if (!more.tracks.length) break
+            mix = [...mix, ...more.tracks]
+            if (plays) plays = { ...plays, ...more.plays }
           }
         }
         setDraft({ seed, tracks: mix, plays, loading: false, empty: !mix.length })
@@ -327,7 +400,12 @@ export default function App() {
     setVarietyState(v)
     clearTimeout(varietyTimer.current)
     varietyTimer.current = window.setTimeout(async () => {
-      await lms.setVariety(player, v)
+      try {
+        await lms.setVariety(player, v)
+      } catch {
+        setToast({ text: "Couldn't save the variety setting to the server" })
+        return
+      }
       if (draft) startDraft(draft.seed)
     }, 350)
   }
@@ -469,7 +547,7 @@ export default function App() {
 
   // --- render ------------------------------------------------------------
 
-  const volTimer = useRef(0)
+  const unreachable = error ?? playersError
 
   return (
     <div className="desk">
@@ -503,11 +581,11 @@ export default function App() {
             <PlayerPicker
               players={players}
               value={player}
-              onChange={setPlayer}
+              onChange={choosePlayer}
               onMove={(to) => {
                 if (!player) return
                 enqueue(() => lms.moveTo(player, to.playerid))
-                setPlayer(to.playerid)
+                choosePlayer(to.playerid)
                 setToast({ text: `Moved playback to ${to.name}` })
               }}
             />
@@ -516,11 +594,7 @@ export default function App() {
           )}
           <VolumeControl
             value={volume ?? status?.volume ?? 0}
-            onChange={(v) => {
-              setVolumeState(v)
-              clearTimeout(volTimer.current)
-              volTimer.current = window.setTimeout(() => player && lms.setVolume(player, v), 120)
-            }}
+            onChange={changeVolume}
           />
           <a
             className="icon-btn"
@@ -534,7 +608,12 @@ export default function App() {
         </div>
       </header>
 
-      {error && <p className="banner">Can't reach Lyrion: {error}. Check that the server is running and that LMS_HOST in .env.local is right.</p>}
+      {unreachable && (
+        <p className="banner">
+          Can't reach Lyrion: {unreachable}. Check that the server is running
+          {import.meta.env.DEV ? ' and that LMS_HOST in .env.local is right' : ''}. Mixdesk will keep trying.
+        </p>
+      )}
 
       <main className="stage">
         <NowPlaying
@@ -568,7 +647,7 @@ export default function App() {
             onCut={cutDraft}
             onReroll={() => startDraft(draft.seed)}
             onVariety={changeVariety}
-            onFresh={setFresh}
+            onFresh={changeFresh}
             onSpouse={changeSpouse}
             onCommit={commitDraft}
             onDiscard={() => setDraft(null)}

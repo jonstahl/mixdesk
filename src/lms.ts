@@ -1,6 +1,7 @@
 // Thin client for LMS's JSON-RPC endpoint. Every call is
 // ["slim.request", [playerId, [command...]]]; queries return a `result` object.
 
+import type { Fresh } from './Draft'
 import type { Spouse } from './spouse'
 
 export type Track = {
@@ -98,7 +99,9 @@ export async function getStatus(player: string, timeoutMs?: number): Promise<Sta
   return toStatus(await rpc<RawStatus>(player, ['status', '-', 1, 'tags:'], timeoutMs))
 }
 
-export async function getQueue(player: string, max = 1000): Promise<{ status: Status; tracks: Track[] }> {
+const QUEUE_MAX = 1000
+
+export async function getQueue(player: string, max = QUEUE_MAX): Promise<{ status: Status; tracks: Track[] }> {
   // LMS drops any playlist row that has no artist when the artist tags (a, s)
   // are asked for, and the survivors are renumbered, so every row after it
   // slides up a slot and the display lands on the wrong track. Fetch the
@@ -138,6 +141,20 @@ export const setVolume = (p: string, v: number) => rpc(p, ['mixer', 'volume', Ma
 // --- queue editing ---------------------------------------------------------
 
 export const removeAt = (p: string, i: number) => rpc(p, ['playlist', 'delete', i])
+
+/**
+ * Remove a track the user picked at `index`. Earlier edits still on their way
+ * (another cut, another controller) may have moved it since, so the queue is
+ * read first and the copy of that track nearest to `index` is the one removed.
+ * Does nothing if the track has already gone.
+ */
+export async function removeTrack(p: string, trackId: number, index: number) {
+  const r = await rpc<RawStatus>(p, ['status', 0, QUEUE_MAX, 'tags:'])
+  const at = (r.playlist_loop ?? []).flatMap((t, i) => (String(t.id) === String(trackId) ? [i] : []))
+  if (!at.length) return
+  await removeAt(p, at.reduce((best, i) => (Math.abs(i - index) < Math.abs(best - index) ? i : best)))
+}
+
 export const move = (p: string, from: number, to: number) => rpc(p, ['playlist', 'move', from, to])
 
 /** Put a track back at an exact position (used for undoing a cut). */
@@ -171,8 +188,23 @@ export async function restoreQueue(p: string, ids: number[], index: number, time
   if (time > 1) await seek(p, time)
 }
 
-export async function clearPlayed(p: string, currentIndex: number) {
-  for (let i = currentIndex - 1; i >= 0; i--) await removeAt(p, i)
+/**
+ * Remove everything before the playing track. LMS can delete a list of tracks
+ * in one command, but it removes every copy of each, so that's only used for
+ * tracks that don't come up again later in the queue. The rest, and anything
+ * the one command left behind, go one at a time.
+ */
+export async function clearPlayed(p: string, queue: Track[], currentIndex: number) {
+  const later = new Set(queue.slice(currentIndex).map((t) => t.id))
+  const once = [...new Set(queue.slice(0, currentIndex).map((t) => t.id))].filter((id) => !later.has(id))
+  let left = currentIndex
+  if (once.length > 1) {
+    await rpc(p, ['playlistcontrol', 'cmd:delete', `track_id:${once.join(',')}`])
+    const now = await getStatus(p)
+    // Played tracks still there: the queue is longer than it would be without them.
+    left = Math.max(0, Math.min(now.currentIndex, currentIndex, now.trackCount - (queue.length - currentIndex)))
+  }
+  for (let i = left - 1; i >= 0; i--) await removeAt(p, i)
 }
 
 // --- MusicIP -----------------------------------------------------------------
@@ -367,15 +399,38 @@ export function hasPlayCounts(): Promise<boolean> {
   }).catch(() => false)
 }
 
-/** Times each track is in the play history; tracks never played are absent. */
-export async function getPlayCounts(ids: (string | number)[]): Promise<Record<string, number>> {
-  if (!ids.length) return {}
-  const r = await rpc<{ plays_loop?: { id: number | string; plays: number | string }[] }>('', [
-    'mixdesk',
-    'statplays',
-    `track_id:${ids.join(',')}`,
-  ])
-  return Object.fromEntries((r.plays_loop ?? []).map((p) => [String(p.id), Number(p.plays)]))
+/**
+ * What TrackStat knows about some tracks, in one request. `plays` is the times
+ * each is in the play history (tracks never played are absent). `disliked` is
+ * the ids rated 1 star; a plugin from before it answered that leaves it out.
+ */
+export type TrackFacts = { plays: Record<string, number>; disliked?: Set<string> }
+
+export async function getTrackFacts(ids: (string | number)[]): Promise<TrackFacts> {
+  if (!ids.length) return { plays: {}, disliked: new Set() }
+  const r = await rpc<{
+    available?: Num
+    ratings?: Num
+    plays_loop?: { id: Num; plays: Num }[]
+    disliked_loop?: { id: Num }[]
+  }>('', ['mixdesk', 'statplays', `track_id:${ids.join(',')}`])
+  if (Number(r.available) !== 1) throw new Error('TrackStat has no history')
+  return {
+    plays: Object.fromEntries((r.plays_loop ?? []).map((p) => [String(p.id), Number(p.plays)])),
+    disliked: Number(r.ratings) === 1 ? new Set((r.disliked_loop ?? []).map((d) => String(d.id))) : undefined,
+  }
+}
+
+/**
+ * A mix as MusicIP gave it, less the tracks rated 1 star, with play counts
+ * when the server can count them (`counts`, see hasPlayCounts). One request
+ * where the plugin can answer both; otherwise ratings are asked track by track.
+ */
+export async function vetMix(tracks: Track[], counts: boolean): Promise<{ tracks: Track[]; plays?: Record<string, number> }> {
+  const facts = counts && tracks.length ? await getTrackFacts(tracks.map((t) => t.id)).catch(() => null) : null
+  const disliked = facts?.disliked
+  if (disliked) return { tracks: tracks.filter((t) => !disliked.has(String(t.id))), plays: facts.plays }
+  return { tracks: await dropDisliked(tracks), plays: facts?.plays }
 }
 
 /** Range in days; 0 is all time. */
@@ -510,6 +565,23 @@ export async function getSpouse(): Promise<Spouse> {
 export const setSpouse = (s: Spouse) =>
   rpc('', ['mixdesk', 'setspouse', `on:${s.on ? 1 : 0}`, `artists:${s.artists.map((a) => a.id).join(',') || 0}`])
 
+// --- fresh only ----------------------------------------------------------------------
+
+/** Fresh only is kept on the server beside spouse mode; older plugins lack it. */
+export function hasFresh(): Promise<boolean> {
+  return cached('has fresh', async () => {
+    const r = await rpc<{ _can?: number }>('', ['can', 'mixdesk', 'fresh', '?'])
+    return r._can === 1
+  }).catch(() => false)
+}
+
+export async function getFresh(): Promise<Fresh> {
+  const r = await rpc<{ on?: Num; max?: Num }>('', ['mixdesk', 'fresh'])
+  return { on: Number(r.on) === 1, max: Number(r.max ?? 2) }
+}
+
+export const setFresh = (f: Fresh) => rpc('', ['mixdesk', 'setfresh', `on:${f.on ? 1 : 0}`, `max:${f.max}`])
+
 // --- rating ------------------------------------------------------------------------
 
 /** Rating only needs TrackStat; the Stats queries are separate (see hasStats). */
@@ -532,7 +604,10 @@ export async function getRating(trackId: number): Promise<number> {
   return Number(r.rating ?? 0)
 }
 
-/** Mixes leave out tracks TrackStat has at 1 star, the dislike button's rating. */
+/**
+ * Mixes leave out tracks TrackStat has at 1 star, the dislike button's rating.
+ * This asks once per track; vetMix uses it only when the plugin can't answer in one go.
+ */
 export async function dropDisliked(tracks: Track[]): Promise<Track[]> {
   if (!tracks.length || !(await hasRating())) return tracks
   const stars = await Promise.all(tracks.map((t) => getRating(t.id).catch(() => 0)))
