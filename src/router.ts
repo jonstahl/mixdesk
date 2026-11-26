@@ -10,6 +10,7 @@ export type Route =
   | { page: 'album'; id: string }
   | { page: 'genres' }
   | { page: 'genre'; id: string; name: string }
+  | { page: 'genreartist'; genre: string; genreName: string; id: string; name: string }
   | { page: 'years' }
   | { page: 'year'; year: string }
   | { page: 'new' }
@@ -22,7 +23,7 @@ export type Route =
   | { page: 'settings'; section: 'server' | 'player' }
 
 export function parse(hash: string): Route {
-  const [page, a, b, c] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+  const [page, a, b, c, d] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
   switch (page) {
     case 'library':
     case 'artists':
@@ -44,6 +45,8 @@ export function parse(hash: string): Route {
       return { page, id: a, name: b ?? '' }
     case 'genre':
       return { page, id: a, name: b ?? '' }
+    case 'genreartist':
+      return { page, genre: a, genreName: b ?? '', id: c, name: d ?? '' }
     case 'album':
       return { page, id: a }
     case 'year':
@@ -61,6 +64,8 @@ export function href(r: Route): string {
     case 'artist':
     case 'genre':
       return `#/${r.page}/${e(r.id)}/${e(r.name)}`
+    case 'genreartist':
+      return `#/genreartist/${e(r.genre)}/${e(r.genreName)}/${e(r.id)}/${e(r.name)}`
     case 'album':
       return `#/album/${e(r.id)}`
     case 'year':

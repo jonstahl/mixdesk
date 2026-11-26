@@ -332,6 +332,14 @@ export function getAlbumTracks(id: string | number): Promise<Track[]> {
   )
 }
 
+export function getGenreArtists(genreId: string): Promise<Artist[]> {
+  return cached(`genre artists ${genreId}`, () =>
+    rpc<{ artists_loop?: Artist[] }>('', ['artists', 0, ALL, 'role_id:ALBUMARTIST', `genre_id:${genreId}`, 'tags:s']).then(
+      (r) => r.artists_loop ?? [],
+    ),
+  )
+}
+
 export function getAlbumArtists(): Promise<Artist[]> {
   return cached('album artists', () =>
     rpc<{ artists_loop?: Artist[] }>('', ['artists', 0, ALL, 'role_id:ALBUMARTIST', 'tags:s']).then((r) => r.artists_loop ?? []),

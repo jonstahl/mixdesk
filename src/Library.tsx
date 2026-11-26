@@ -49,6 +49,8 @@ function Page(props: Props) {
       return <GenreIndex />
     case 'genre':
       return <GenrePage {...props} id={route.id} name={route.name} />
+    case 'genreartist':
+      return <GenreArtistPage {...props} genre={route.genre} genreName={route.genreName} id={route.id} name={route.name} />
     case 'years':
       return <YearIndex />
     case 'year':
@@ -448,19 +450,47 @@ function ArtistPage(props: Props & { id: string; name: string }) {
 }
 
 function GenrePage(props: Props & { id: string; name: string }) {
-  const s = useLoad(() => lms.getAlbums([`genre_id:${props.id}`], 'artflow'), [props.id])
+  const s = useLoad(() => lms.getGenreArtists(props.id), [props.id])
+  const items = useMemo(
+    () =>
+      (s.data ?? []).map((a) => ({
+        key: a.id,
+        label: a.artist,
+        textkey: a.textkey,
+        route: { page: 'genreartist', genre: props.id, genreName: props.name, id: String(a.id), name: a.artist } as Route,
+      })),
+    [s.data, props.id, props.name],
+  )
   return (
     <>
       <PageHead
         up={{ page: 'genres' }}
         upLabel="Genres"
         title={props.name}
-        meta={s.data && `${n(s.data.length)} ${s.data.length === 1 ? 'album' : 'albums'}`}
+        meta={s.data && `${n(s.data.length)} ${s.data.length === 1 ? 'artist' : 'artists'}`}
       >
         <MixButton kind="genre" id={props.id} label={props.name} onMix={props.onMix} text={`Mix from ${props.name}`} />
       </PageHead>
       <Status {...s} empty={s.data?.length === 0} />
-      {s.data && <AlbumGrid albums={s.data} />}
+      {s.data && <BookIndex items={items} noun="artists" />}
+    </>
+  )
+}
+
+function GenreArtistPage(props: Props & { genre: string; genreName: string; id: string; name: string }) {
+  const s = useLoad(() => lms.getAlbums([`genre_id:${props.genre}`, `artist_id:${props.id}`], 'yearalbum'), [props.genre, props.id])
+  return (
+    <>
+      <PageHead
+        up={{ page: 'genre', id: props.genre, name: props.genreName }}
+        upLabel={props.genreName}
+        title={props.name}
+        meta={s.data && `${n(s.data.length)} ${s.data.length === 1 ? 'album' : 'albums'} in ${props.genreName}`}
+      >
+        <MixButton kind="artist" id={props.id} label={props.name} onMix={props.onMix} text={`Mix from ${props.name}`} />
+      </PageHead>
+      <Status {...s} empty={s.data?.length === 0} />
+      {s.data && <AlbumGrid albums={s.data} show="year" />}
     </>
   )
 }
