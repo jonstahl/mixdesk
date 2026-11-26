@@ -180,6 +180,14 @@ from that same run:
   *whole* queue, played tracks included (see
   `Slim/Plugin/DontStopTheMusic/Plugin.pm`, `getMixableProperties`). That's
   why cutting a track, or clearing played tracks, changes where the mix goes.
+  Because each refill's tracks join the queue and can seed the next, a mix
+  drifts over repeated refills. The patch script's last step limits that: with
+  the `seed_pool` pref on `plugin.mixdesk` set to N (for example
+  `pref plugin.mixdesk:seed_pool 10` over JSON-RPC), only the first N queue
+  tracks can seed a refill. That's the original mix, as long as you don't clear
+  played tracks. 0 or unset keeps the stock behaviour. It patches
+  `Slim/Plugin/DontStopTheMusic/Plugin.pm`, so it needs the same container
+  restart as the other steps.
 
 ## Keys
 

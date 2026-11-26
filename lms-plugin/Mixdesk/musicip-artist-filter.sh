@@ -170,4 +170,46 @@ PERL
 apply "$script" "fresh filter" '_trackIsUnwanted'
 fi
 
+# --- Seed pool for Don't Stop The Music ---------------------------------------
+
+# This one is a different file: DSTM picks its seeds from the whole queue, so
+# every refill's tracks seed the next one and the mix wanders. With the Mixdesk
+# pref seed_pool set to N, only the first N queue tracks (the original mix, as
+# long as the played ones aren't cleared) are eligible as seeds.
+dstm=$(dirname "$PLUGIN_DIR")/DontStopTheMusic/Plugin.pm
+
+if [ ! -f "$dstm" ]; then
+    echo "DontStopTheMusic: $dstm not found, skipping seed pool"
+    status=1
+elif grep -q 'plugin.mixdesk.*seed_pool' "$dstm"; then
+    echo "DontStopTheMusic: Plugin.pm seed pool already patched"
+else
+echo "DontStopTheMusic: Patching Plugin.pm for the seed pool..."
+script=$(mktemp)
+cat > "$script" <<'PERL'
+my $find = q~		# pick five random tracks from the playlist
+~;
+my $i = index($_, $find);
+die "seed pool: anchor not found\n" if $i < 0;
+substr($_, $i, 0) = q~		# Mixdesk: only the first seed_pool tracks may seed a mix, so refills stay near it
+		my $seedPool = Slim::Utils::Prefs::preferences('plugin.mixdesk')->get('seed_pool');
+		splice(@$tracks, $seedPool) if $seedPool && scalar @$tracks > $seedPool;
+
+~;
+PERL
+if perl -0777 -p "$script" < "$dstm" > "$dstm.new"; then
+    mv "$dstm.new" "$dstm"
+else
+    rm -f "$dstm.new"
+fi
+rm -f "$script"
+
+if grep -q 'plugin.mixdesk.*seed_pool' "$dstm"; then
+    echo "DontStopTheMusic: Plugin.pm seed pool patched OK"
+else
+    echo "DontStopTheMusic: WARNING Plugin.pm seed pool patch failed"
+    status=1
+fi
+fi
+
 exit $status
