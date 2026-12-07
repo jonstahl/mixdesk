@@ -15,6 +15,7 @@ import { useMedia } from './useMedia'
 import { go, href, useRoute, type Route } from './router'
 import { accentFromCover, paletteFromCover, type Rgb } from './palette'
 import type { Spouse } from './spouse'
+import { isChristmasSeason, PLAYS_PER_SEASON, seasonStart, spreadShuffle } from './christmas'
 import { Icon } from './ui'
 import { VolumeControl } from './VolumeControl'
 import { PlayerPicker } from './PlayerPicker'
@@ -41,6 +42,8 @@ function readSaved(key: string) {
 const FRESH_DEFAULT: Fresh = { on: true, max: 2 }
 // Stop after this many extra MusicIP calls to refill a mix the filter thinned out.
 const TOP_UPS = 3
+// How often to look at the calendar, so Christmas mode comes and goes on a desk left open.
+const SEASON_CHECK_MS = 60 * 60 * 1000
 
 export default function App() {
   const route = useRoute()
@@ -140,6 +143,17 @@ export default function App() {
       setToast({ text: "Couldn't save spouse mode to the server" })
     })
   }
+  // Christmas mode is offered through December, when the server can count the season's plays.
+  const [december, setDecember] = useState(() => isChristmasSeason())
+  useEffect(() => {
+    const id = window.setInterval(() => setDecember(isChristmasSeason()), SEASON_CHECK_MS)
+    return () => clearInterval(id)
+  }, [])
+  const [canChristmas, setCanChristmas] = useState(false)
+  useEffect(() => {
+    if (december) lms.hasChristmas().then(setCanChristmas)
+  }, [december])
+  const [christmasBusy, setChristmasBusy] = useState(false)
   const [canCount, setCanCount] = useState(false)
   useEffect(() => {
     lms.hasPlayCounts().then(setCanCount)
@@ -461,6 +475,39 @@ export default function App() {
     setToast({ text, undo: restore })
   }
 
+  // Everything not yet played twice this season, shuffled into the queue in place of what's there.
+  const playChristmas = async () => {
+    if (!player || christmasBusy) return
+    setChristmasBusy(true)
+    try {
+      const season = await lms.getChristmas(seasonStart(), PLAYS_PER_SEASON)
+      if (!season) {
+        setToast({ text: "Christmas mode needs TrackStat's play history, which the server doesn't have" })
+        return
+      }
+      if (!season.tracks.length) {
+        setToast({
+          text: season.spent
+            ? `Every Christmas track has had its ${PLAYS_PER_SEASON} plays this season`
+            : 'No Christmas music found. Christmas mode plays the Christmas and Holiday genres.',
+        })
+        return
+      }
+      const ids = spreadShuffle(season.tracks).map((t) => t.id)
+      const restore = snapshot()
+      enqueue(() => lms.addTracks(player, ids, 'load'))
+      setDraft(null)
+      setSelected(null)
+      go({ page: 'queue' })
+      const rested = season.spent ? ` (${season.spent} resting until next year)` : ''
+      setToast({ text: `Playing ${ids.length} Christmas tracks${rested}`, undo: restore })
+    } catch (e) {
+      setToast({ text: `Couldn't start Christmas mode: ${e instanceof Error ? e.message : e}` })
+    } finally {
+      setChristmasBusy(false)
+    }
+  }
+
   const undo = () => {
     toast?.undo?.()
     setToast(null)
@@ -588,6 +635,17 @@ export default function App() {
           <span>Search</span>
           <kbd>/</kbd>
         </button>
+        {december && canChristmas && (
+          <button
+            className="christmas-btn"
+            onClick={playChristmas}
+            disabled={!player || christmasBusy}
+            title={`Shuffle Christmas music into the queue. Each track plays at most ${PLAYS_PER_SEASON} times a season.`}
+          >
+            <Icon name="tree" size={18} />
+            <span>Christmas</span>
+          </button>
+        )}
         <div className="topbar-player">
           {players.length > 1 ? (
             <PlayerPicker

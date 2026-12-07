@@ -9,6 +9,7 @@
 	<category>skin</category>
 	<defaultState>enabled</defaultState>
 	<type>2</type>
+	<canConflictWithDSTM>1</canConflictWithDSTM>
 	<targetApplication>
 		<id>Lyrion Music Server</id>
 		<minVersion>9.0</minVersion>

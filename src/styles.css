@@ -135,6 +135,28 @@ a {
   color: var(--paper);
 }
 
+/* Christmas mode: only shown in December. A pine-green tree, so it reads as seasonal without shouting. */
+.christmas-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.christmas-btn svg {
+  color: #6fb67f;
+}
+
+.christmas-btn:hover:not(:disabled) {
+  border-color: #6fb67f;
+  color: var(--paper);
+}
+
 .topbar-player {
   display: flex;
   align-items: center;
@@ -1495,7 +1517,8 @@ input[type='range'] {
   }
 
   .search-trigger span,
-  .search-trigger kbd {
+  .search-trigger kbd,
+  .christmas-btn span {
     display: none;
   }
 

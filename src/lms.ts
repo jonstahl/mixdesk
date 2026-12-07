@@ -590,6 +590,37 @@ export async function getFresh(): Promise<Fresh> {
 
 export const setFresh = (f: Fresh) => rpc('', ['mixdesk', 'setfresh', `on:${f.on ? 1 : 0}`, `max:${f.max}`])
 
+// --- Christmas mode ----------------------------------------------------------------
+
+/** Christmas mode needs the plugin's query, and TrackStat behind it to count the season's plays. */
+export function hasChristmas(): Promise<boolean> {
+  return cached('has christmas', async () => {
+    const r = await rpc<{ _can?: number }>('', ['can', 'mixdesk', 'christmas', '?'])
+    return r._can === 1
+  }).catch(() => false)
+}
+
+export type ChristmasTrack = { id: number; artist: number }
+
+/**
+ * The Christmas tracks played fewer than `max` times since `since` (epoch
+ * seconds), and how many have had their plays. Spouse mode's artists and
+ * 1-star tracks are already left out. Null when the server can't count plays.
+ */
+export async function getChristmas(since: number, max: number): Promise<{ tracks: ChristmasTrack[]; spent: number } | null> {
+  const r = await rpc<{ available?: Num; spent?: Num; tracks_loop?: { id: Num; artist: Num }[] }>('', [
+    'mixdesk',
+    'christmas',
+    `since:${since}`,
+    `max:${max}`,
+  ])
+  if (Number(r.available) !== 1) return null
+  return {
+    tracks: (r.tracks_loop ?? []).map((t) => ({ id: Number(t.id), artist: Number(t.artist) })),
+    spent: Number(r.spent ?? 0),
+  }
+}
+
 // --- rating ------------------------------------------------------------------------
 
 /** Rating only needs TrackStat; the Stats queries are separate (see hasStats). */

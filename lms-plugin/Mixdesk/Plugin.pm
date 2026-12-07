@@ -37,6 +37,17 @@ package Plugins::Mixdesk::Plugin;
 # fresh and fresh_max). The same patch also reads those, and leaves out tracks
 # TrackStat has played more than fresh_max times, plus tracks rated 1 star
 # (always), using Plugins::Mixdesk::Stats::unwanted.
+#
+# Christmas mode ("mixdesk christmas") lists the Christmas tracks that haven't
+# yet been played twice this season, from TrackStat's history, through
+# Plugins::Mixdesk::Christmas. The app offers it only in December and shuffles
+# the list into the queue itself.
+#
+# When the queue runs out on Christmas music (a Christmas album, or the end of
+# a Christmas mode shuffle), a random Christmas album follows, with the same
+# two-plays-a-season limit. Don't Stop The Music asks plugins flagged
+# canConflictWithDSTM in install.xml whether to stand aside (disableDSTM), so
+# it doesn't also add a MusicIP mix there.
 
 use strict;
 use base qw(Slim::Plugin::Base);
@@ -45,11 +56,14 @@ use File::Basename qw(dirname);
 use File::Spec::Functions qw(catfile);
 use HTTP::Status qw(RC_OK RC_NOT_FOUND);
 
+use Scalar::Util qw(blessed);
+
 use Slim::Control::Request;
 use Slim::Schema;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
+use Plugins::Mixdesk::Christmas;
 use Plugins::Mixdesk::Spouse;
 use Plugins::Mixdesk::Stats;
 
@@ -90,6 +104,9 @@ sub initPlugin {
 	Slim::Control::Request::addDispatch(['mixdesk', 'setspouse'], [0, 0, 1, \&_setSpouseCommand]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'fresh'], [0, 1, 0, \&_freshQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'setfresh'], [0, 0, 1, \&_setFreshCommand]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'christmas'], [0, 1, 1, \&_christmasQuery]);
+
+	Slim::Control::Request::subscribe(\&_christmasRefill, [['playlist'], ['newsong']]);
 
 	$prefs->init({ homepage => 0, spouse => 0, spouse_artists => [], fresh => 1, fresh_max => 2 });
 
@@ -182,6 +199,99 @@ sub _setFreshCommand {
 	$prefs->set('fresh_max', $max < 0 ? 0 : $max > 999 ? 999 : $max) if defined $max;
 
 	$request->setStatusDone();
+}
+
+# --- Christmas mode --------------------------------------------------------------
+
+# since:<epoch the season started, as the app's clock has it> and max:<plays a
+# track gets per season>, 2 if left out. Answers available:0 without
+# TrackStat, since there'd be no way to tell what has been played. Otherwise
+# count (tracks still to play), spent (tracks played max times already) and
+# tracks_loop of id and artist (primary artist id) for those still to play.
+sub _christmasQuery {
+	my $request = shift;
+
+	if ($request->isNotQuery([['mixdesk'], ['christmas']])) {
+		$request->setStatusBadDispatch();
+		return;
+	}
+
+	my $max = _int($request->getParam('max'), 2);
+	my $r = eval {
+		my $dbh = Slim::Schema->dbh;
+		Plugins::Mixdesk::Stats::available($dbh)
+			? Plugins::Mixdesk::Christmas::season(
+				$dbh,
+				since     => _int($request->getParam('since'), 0),
+				max       => $max < 1 ? 1 : $max,
+				leave_out => $prefs->get('spouse') ? ($prefs->get('spouse_artists') || []) : [],
+			)
+			: undef;
+	};
+	$log->warn("christmas: $@") if $@;
+
+	$request->addResult('available', $r ? 1 : 0);
+	if ($r) {
+		$request->addResult('count', scalar @{ $r->{tracks} });
+		$request->addResult('spent', $r->{spent});
+		my $i = 0;
+		for my $t (@{ $r->{tracks} }) {
+			$request->addResultLoop('tracks_loop', $i, 'id', $t->{id});
+			$request->addResultLoop('tracks_loop', $i, 'artist', $t->{artist});
+			$i++;
+		}
+	}
+	$request->setStatusDone();
+}
+
+# Whether the queue ends on Christmas music, so a Christmas album should follow it.
+sub _endsOnChristmas {
+	my $client = shift;
+	my $count = Slim::Player::Playlist::count($client) or return 0;
+	my $last = Slim::Player::Playlist::track($client, $count - 1);
+	return 0 unless blessed($last) && $last->can('id') && !($last->can('remote') && $last->remote);
+	my $yes = eval { Plugins::Mixdesk::Christmas::is_christmas(Slim::Schema->dbh, $last->id) };
+	$log->warn("christmas check: $@") if $@;
+	return $yes ? 1 : 0;
+}
+
+# Don't Stop The Music calls this (see install.xml) before refilling a queue.
+sub disableDSTM {
+	my ($class, $client) = @_;
+	return _endsOnChristmas($client->master);
+}
+
+# On each new song: once the last track in the queue is playing and it's
+# Christmas music, add a random Christmas album after it.
+sub _christmasRefill {
+	my $request = shift;
+	my $client = $request->client or return;
+	$client = $client->master;
+
+	return if Slim::Player::Playlist::repeat($client);
+	my $count = Slim::Player::Playlist::count($client);
+	my $index = Slim::Player::Source::streamingSongIndex($client) || 0;
+	return if $count - $index - 1 > 0;
+	return unless _endsOnChristmas($client);
+
+	my @queued = map { $_->id } grep { blessed($_) && $_->can('id') && ($_->id // 0) > 0 } @{ Slim::Player::Playlist::playList($client) };
+	my $ids = eval {
+		my $dbh = Slim::Schema->dbh;
+		Plugins::Mixdesk::Stats::available($dbh)
+			? Plugins::Mixdesk::Christmas::album(
+				$dbh,
+				since       => Plugins::Mixdesk::Christmas::season_start(),
+				max         => 2,
+				leave_out   => $prefs->get('spouse') ? ($prefs->get('spouse_artists') || []) : [],
+				skip_tracks => \@queued,
+			)
+			: [];
+	};
+	$log->warn("christmas album: $@") if $@;
+	return unless $ids && @$ids;
+
+	main::INFOLOG && $log->info('Queue ends on Christmas music; adding ' . scalar(@$ids) . ' tracks of another Christmas album');
+	$client->execute(['playlistcontrol', 'cmd:add', 'track_id:' . join(',', @$ids)]);
 }
 
 # --- Home page -------------------------------------------------------------------
