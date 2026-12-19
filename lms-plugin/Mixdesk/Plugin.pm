@@ -20,8 +20,8 @@ package Plugins::Mixdesk::Plugin;
 # LMS itself, so it's all same-origin.
 #
 # The one thing LMS can't answer is what TrackStat has recorded over time, so
-# four read-only CLI queries (mixdesk stats / statartists / statlapsed /
-# statunplayed) read
+# five read-only CLI queries (mixdesk stats / statartists / statlapsed /
+# statunplayedalbums / statunplayedtracks) read
 # its tables through Plugins::Mixdesk::Stats and hand the Stats page small
 # summaries instead of the whole history.
 #
@@ -98,7 +98,8 @@ sub initPlugin {
 	Slim::Control::Request::addDispatch(['mixdesk', 'stats'], [0, 1, 1, \&_statsQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'statartists', '_index', '_quantity'], [0, 1, 1, \&_artistsQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'statlapsed', '_index', '_quantity'], [0, 1, 1, \&_lapsedQuery]);
-	Slim::Control::Request::addDispatch(['mixdesk', 'statunplayed', '_quantity'], [0, 1, 1, \&_unplayedQuery]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'statunplayedalbums', '_quantity'], [0, 1, 1, \&_unplayedAlbumsQuery]);
+	Slim::Control::Request::addDispatch(['mixdesk', 'statunplayedtracks', '_quantity'], [0, 1, 1, \&_unplayedTracksQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'statplays'], [0, 1, 1, \&_playsQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'spouse'], [0, 1, 0, \&_spouseQuery]);
 	Slim::Control::Request::addDispatch(['mixdesk', 'setspouse'], [0, 0, 1, \&_setSpouseCommand]);
@@ -400,17 +401,33 @@ sub _artistsQuery {
 	$request->setStatusDone();
 }
 
-sub _unplayedQuery {
+sub _unplayedAlbumsQuery {
 	my $request = shift;
 	my $items = _int($request->getParam('_quantity'), 12);
-	my $r = _stats_query($request, 'statunplayed', sub {
-		Plugins::Mixdesk::Stats::unplayed(shift, items => $items);
+	my $r = _stats_query($request, 'statunplayedalbums', sub {
+		Plugins::Mixdesk::Stats::unplayed_albums(shift, items => $items);
 	}) or return;
 
 	$request->addResult('count', $r->{count});
 	my $i = 0;
-	for my $a (@{ $r->{artists} }) {
-		$request->addResultLoop('artists_loop', $i, $_, $a->{$_}) for keys %$a;
+	for my $a (@{ $r->{albums} }) {
+		$request->addResultLoop('albums_loop', $i, $_, $a->{$_}) for keys %$a;
+		$i++;
+	}
+	$request->setStatusDone();
+}
+
+sub _unplayedTracksQuery {
+	my $request = shift;
+	my $items = _int($request->getParam('_quantity'), 10);
+	my $r = _stats_query($request, 'statunplayedtracks', sub {
+		Plugins::Mixdesk::Stats::unplayed_tracks(shift, items => $items);
+	}) or return;
+
+	$request->addResult('count', $r->{count});
+	my $i = 0;
+	for my $t (@{ $r->{tracks} }) {
+		$request->addResultLoop('titles_loop', $i, $_, $t->{$_}) for keys %$t;
 		$i++;
 	}
 	$request->setStatusDone();

@@ -165,14 +165,14 @@ from that same run:
   out; "New mix" does.
 - **Stats** (desktop only, needs TrackStat) charts what TrackStat has
   recorded: plays per day over the last year, the artists you play most, tracks
-  you rated 4 or 5 stars but haven't played in over a year, and a shuffleable
-  grid of artists you own and have never played. Each list has mix buttons, so
+  you rated 4 or 5 stars but haven't played in over a year, and shuffleable
+  picks of albums and tracks you own and have never played. Each list has mix buttons, so
   a number is a place to start a mix from. The range (30 days, 12 months, all
   time) applies to the figures and the artists list; the calendar is always the
   last year, and the rated and never-played lists don't depend on it. Only
-  plays of files LMS still has are counted. The figures come from four
+  plays of files LMS still has are counted. The figures come from five
   read-only queries the Mixdesk plugin adds (`mixdesk stats`, `statartists`,
-  `statlapsed`, `statunplayed`), so after updating the app, restart LMS once.
+  `statlapsed`, `statunplayedalbums`, `statunplayedtracks`), so after updating the app, restart LMS once.
 - **Rating**: beside *Mix from this* (phones too) a star rates the playing
   track 5 stars through TrackStat and a thumbs-down rates it 1 star. Pressing
   one that's lit clears the rating. "Loved" means 4 stars or better, as

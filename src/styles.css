@@ -1868,7 +1868,8 @@ input[type='range'] {
   grid-template-columns: 40px minmax(0, 1fr) auto 190px;
 }
 
-.stat-lapsed .row-actions {
+.stat-lapsed .row-actions,
+.stat-unheard .row-actions {
   opacity: 1;
 }
 

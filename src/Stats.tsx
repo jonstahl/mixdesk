@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import * as lms from './lms'
-import type { LapsedTrack, Seed, StatRange, StatSummary, Track, UnplayedArtist } from './lms'
+import type { Seed, StatRange, StatSummary, Track, UnplayedAlbum } from './lms'
 import { PageHead, Status } from './Library'
 import { useLoad } from './useLoad'
 import { href } from './router'
@@ -84,7 +84,8 @@ export function Stats({ onMix, onTrack, playing }: Props) {
           <Calendar s={s} now={now} />
           <Artists key={range} range={range} phrase={phrase} playing={playing} onMix={onMix} />
           <Lapsed now={now} playing={playing} onMix={onMix} onTrack={onTrack} />
-          <Unplayed onMix={onMix} />
+          <UnplayedAlbums onMix={onMix} />
+          <UnplayedTracks onMix={onMix} onTrack={onTrack} />
         </>
       )}
     </section>
@@ -302,6 +303,13 @@ function Artists({ range, phrase, playing, onMix }: { range: StatRange; phrase: 
   )
 }
 
+function trackActions(t: Track, onMix: Props['onMix'], onTrack: Props['onTrack']): RowAction[] {
+  return [
+    { icon: 'playNext', label: 'Play next', run: () => onTrack(t, 'insert') },
+    ...(lms.isMixable(t) ? [{ icon: 'mix', label: 'Mix from this', run: () => onMix({ kind: 'track', id: t.id, label: t.title }) } as RowAction] : []),
+  ]
+}
+
 // --- loved, but not lately -------------------------------------------------------
 
 const YEAR = 365.25 * DAY
@@ -310,11 +318,6 @@ function Lapsed({ now, playing, onMix, onTrack }: Pick<Props, 'onMix' | 'onTrack
   const [page, setPage] = useState(0)
   const list = useLoad(() => lms.getLapsed(page * LAPSED_PAGE, LAPSED_PAGE), [page, playing])
   const items = list.data?.tracks ?? []
-
-  const actions = (t: LapsedTrack): RowAction[] => [
-    { icon: 'playNext', label: 'Play next', run: () => onTrack(t, 'insert') },
-    ...(lms.isMixable(t) ? [{ icon: 'mix', label: 'Mix from this', run: () => onMix({ kind: 'track', id: t.id, label: t.title }) } as RowAction] : []),
-  ]
 
   return (
     <section className="stat-card">
@@ -334,7 +337,7 @@ function Lapsed({ now, playing, onMix, onTrack }: Pick<Props, 'onMix' | 'onTrack
             <TrackRow
               key={t.id}
               track={t}
-              actions={actions(t)}
+              actions={trackActions(t, onMix, onTrack)}
               aside={
                 t.last ? (
                   <span className="lapse" title={`${t.plays} plays, last played ${when}`}>
@@ -357,62 +360,90 @@ function Lapsed({ now, playing, onMix, onTrack }: Pick<Props, 'onMix' | 'onTrack
 
 // --- never played -------------------------------------------------------------------
 
-const UNPLAYED_COUNT = 15
+const UNPLAYED_ALBUMS = 12
+const UNPLAYED_TRACKS = 8
+
+function ShuffleButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="text-btn" onClick={onClick}>
+      <Icon name="reroll" size={18} /> Shuffle
+    </button>
+  )
+}
 
 /**
- * A random handful of artists you own and have never played, as a grid: the
+ * A random handful of albums you have never played any of, as a grid: the
  * square opens them in the library, and the round button mixes from them.
  */
-function Unplayed({ onMix }: Pick<Props, 'onMix'>) {
+function UnplayedAlbums({ onMix }: Pick<Props, 'onMix'>) {
   const [shuffle, setShuffle] = useState(0)
-  const list = useLoad(() => lms.getUnplayedArtists(UNPLAYED_COUNT), [shuffle])
-  const items = list.data?.artists ?? []
-  // No unplayed artists is a good problem; the section only appears with some.
+  const list = useLoad(() => lms.getUnplayedAlbums(UNPLAYED_ALBUMS), [shuffle])
+  const items = list.data?.albums ?? []
+  // Nothing unplayed is a good problem; the section only appears with some.
   if (list.data && !list.data.total) return null
 
   return (
     <section className="stat-card">
       <header className="stat-head">
         <div>
-          <h2>Never played</h2>
-          <p>
-            {list.data ? `${n(list.data.total)} artists in your library you haven't played yet.` : 'Artists in your library you haven’t played yet.'}
-          </p>
+          <h2>Never played albums</h2>
         </div>
-        <button className="text-btn" onClick={() => setShuffle((x) => x + 1)}>
-          <Icon name="reroll" size={18} /> Shuffle
-        </button>
+        <ShuffleButton onClick={() => setShuffle((x) => x + 1)} />
       </header>
       <Status error={list.error} loading={list.loading && !list.data} />
       <ul className="album-grid stat-unplayed" aria-busy={list.loading}>
         {items.map((a) => (
-          <UnplayedTile key={a.id} artist={a} onMix={onMix} />
+          <UnplayedTile key={a.id} album={a} onMix={onMix} />
         ))}
       </ul>
     </section>
   )
 }
 
-function UnplayedTile({ artist: a, onMix }: { artist: UnplayedArtist; onMix: Props['onMix'] }) {
+function UnplayedTile({ album: a, onMix }: { album: UnplayedAlbum; onMix: Props['onMix'] }) {
   return (
     <li className="tile">
       {a.mixable && (
         <div className="tile-actions">
           <button
             className="tile-btn"
-            title="Mix from this artist"
-            aria-label={`Mix from ${a.artist}`}
-            onClick={() => onMix({ kind: 'artist', id: a.id, label: a.artist })}
+            title="Mix from this album"
+            aria-label={`Mix from ${a.album}`}
+            onClick={() => onMix({ kind: 'album', id: a.id, label: a.album })}
           >
             <Icon name="mix" size={14} />
           </button>
         </div>
       )}
-      <a href={href({ page: 'artist', id: String(a.id), name: a.artist })}>
-        <Cover className="tile-cover" src={lms.coverUrl(a.coverid, 300)} name={a.artist} />
-        <span className="tile-title">{a.artist}</span>
-        <span className="tile-sub">{a.albums === 1 ? '1 album' : `${n(a.albums)} albums`}</span>
+      <a href={href({ page: 'album', id: String(a.id) })}>
+        <Cover className="tile-cover" src={lms.coverUrl(a.coverid, 300)} name={a.album} />
+        <span className="tile-title">{a.album}</span>
+        <span className="tile-sub">{a.artist}</span>
       </a>
     </li>
+  )
+}
+
+function UnplayedTracks({ onMix, onTrack }: Pick<Props, 'onMix' | 'onTrack'>) {
+  const [shuffle, setShuffle] = useState(0)
+  const list = useLoad(() => lms.getUnplayedTracks(UNPLAYED_TRACKS), [shuffle])
+  const items = list.data?.tracks ?? []
+  if (list.data && !list.data.total) return null
+
+  return (
+    <section className="stat-card">
+      <header className="stat-head">
+        <div>
+          <h2>Never played tracks</h2>
+        </div>
+        <ShuffleButton onClick={() => setShuffle((x) => x + 1)} />
+      </header>
+      <Status error={list.error} loading={list.loading && !list.data} />
+      <ol className="rows stat-unheard" aria-busy={list.loading}>
+        {items.map((t) => (
+          <TrackRow key={t.id} track={t} actions={trackActions(t, onMix, onTrack)} />
+        ))}
+      </ol>
+    </section>
   )
 }

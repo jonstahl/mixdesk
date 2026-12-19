@@ -507,50 +507,55 @@ export async function getStatArtists(range: StatRange, start: number, count: num
   }
 }
 
-/** An artist on an album in the library, with none of their tracks ever played. */
-export type UnplayedArtist = { id: number; artist: string; albums: number; mixable: boolean; coverid?: string }
+/** An album with none of its tracks ever played. */
+export type UnplayedAlbum = { id: number; album: string; artist?: string; mixable: boolean; coverid?: string }
 
 /** A random sample, different on every call, and how many there are in all. */
-export async function getUnplayedArtists(count: number): Promise<{ total: number; artists: UnplayedArtist[] }> {
-  const r = await rpc<{ count?: Num; artists_loop?: { id: Num; artist: string; albums: Num; mixable: Num; coverid?: string }[] }>('', [
+export async function getUnplayedAlbums(count: number): Promise<{ total: number; albums: UnplayedAlbum[] }> {
+  const r = await rpc<{ count?: Num; albums_loop?: { id: Num; album: string; artist?: string; mixable: Num; coverid?: string }[] }>('', [
     'mixdesk',
-    'statunplayed',
+    'statunplayedalbums',
     count,
   ])
   return {
     total: Number(r.count ?? 0),
-    artists: (r.artists_loop ?? []).map((a) => ({
+    albums: (r.albums_loop ?? []).map((a) => ({
       id: Number(a.id),
-      artist: a.artist,
-      albums: Number(a.albums),
+      album: a.album,
+      artist: a.artist || undefined,
       mixable: Number(a.mixable) === 1,
       coverid: a.coverid || undefined,
     })),
   }
 }
 
+type StatTrack = { id: Num; title: string; artist?: string; artist_id?: Num | ''; album?: string; album_id?: Num | ''; coverid?: string; mixable: Num }
+
+const statTrack = (t: StatTrack): Track => ({
+  id: Number(t.id),
+  title: t.title,
+  artist: t.artist || undefined,
+  artist_id: t.artist_id === '' || t.artist_id == null ? undefined : String(t.artist_id),
+  album: t.album || undefined,
+  album_id: t.album_id === '' || t.album_id == null ? undefined : String(t.album_id),
+  coverid: t.coverid || undefined,
+  musicmagic_mixable: Number(t.mixable) === 1 ? '1' : '0',
+})
+
+/** A random sample of tracks never played, and how many there are in all. */
+export async function getUnplayedTracks(count: number): Promise<{ total: number; tracks: Track[] }> {
+  const r = await rpc<{ count?: Num; titles_loop?: StatTrack[] }>('', ['mixdesk', 'statunplayedtracks', count])
+  return { total: Number(r.count ?? 0), tracks: (r.titles_loop ?? []).map(statTrack) }
+}
+
 /** A loved track that hasn't been played in a while; `last` is epoch seconds, 0 for never. */
 export type LapsedTrack = Track & { plays: number; last: number }
 
 export async function getLapsed(start: number, count: number): Promise<{ total: number; tracks: LapsedTrack[] }> {
-  const r = await rpc<{
-    count?: Num
-    titles_loop?: { id: Num; title: string; artist?: string; artist_id?: Num | ''; album?: string; album_id?: Num | ''; coverid?: string; mixable: Num; plays: Num; last: Num }[]
-  }>('', ['mixdesk', 'statlapsed', start, count])
+  const r = await rpc<{ count?: Num; titles_loop?: (StatTrack & { plays: Num; last: Num })[] }>('', ['mixdesk', 'statlapsed', start, count])
   return {
     total: Number(r.count ?? 0),
-    tracks: (r.titles_loop ?? []).map((t) => ({
-      id: Number(t.id),
-      title: t.title,
-      artist: t.artist || undefined,
-      artist_id: t.artist_id === '' || t.artist_id == null ? undefined : String(t.artist_id),
-      album: t.album || undefined,
-      album_id: t.album_id === '' || t.album_id == null ? undefined : String(t.album_id),
-      coverid: t.coverid || undefined,
-      musicmagic_mixable: Number(t.mixable) === 1 ? '1' : '0',
-      plays: Number(t.plays),
-      last: Number(t.last),
-    })),
+    tracks: (r.titles_loop ?? []).map((t) => ({ ...statTrack(t), plays: Number(t.plays), last: Number(t.last) })),
   }
 }
 

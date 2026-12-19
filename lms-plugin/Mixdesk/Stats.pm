@@ -183,60 +183,93 @@ sub lapsed {
 	};
 }
 
-=head2 unplayed($dbh, items => N)
+=head2 unplayed_albums($dbh, items => N)
 
-A random sample of artists on albums in the library that have never been
-played, and how many such artists there are. "Never played" means none of
-their tracks is in the history and none has a play count, so a track played
-before TrackStat kept a history still counts as heard. Compilation credits
-("Various ...") aren't artists to start from, so they're left out.
+A random sample of albums in the library with no track ever played, and how
+many such albums there are. "Never played" means a track is not in the history
+and has no play count, so one played before TrackStat kept a history still
+counts as heard.
 
-`mixable` is true when MusicIP has analysed any track of theirs, and
-`coverid` is the cover of one of their tracks, if any has one.
+`mixable` is true when MusicIP has analysed any track on the album, and
+`coverid` is the cover of one of them, if any has one.
 
 =cut
 
-sub unplayed {
+# URLs of every track that has been played. NOT IN finds nothing when its list
+# holds a NULL, so those are left out.
+my $HEARD = q{
+	SELECT url FROM persistentdb.track_history WHERE played > 0 AND url IS NOT NULL
+	 UNION
+	SELECT url FROM persistentdb.track_statistics WHERE playCount > 0 AND url IS NOT NULL
+};
+
+sub unplayed_albums {
 	my ($dbh, %o) = @_;
 	my $items = int($o{items} || 12);
 
-	my $from = q{
-		FROM contributors c
-		WHERE c.id IN (SELECT contributor FROM contributor_album WHERE role IN (1, 5))
-		  AND c.name NOT LIKE 'Various%'
-		  AND c.musicbrainz_id IS NOT '89ad4ac3-39f7-470e-963a-56509c546377'
-		  AND c.id NOT IN (
-		        SELECT ct.contributor
-		          FROM contributor_track ct
-		          JOIN tracks t ON t.id = ct.track
-		          JOIN persistentdb.track_history h ON h.url = t.url
-		         WHERE h.played > 0
-		        UNION
-		        SELECT ct.contributor
-		          FROM contributor_track ct
-		          JOIN tracks t ON t.id = ct.track
-		          JOIN persistentdb.track_statistics s ON s.url = t.url
-		         WHERE s.playCount > 0)
+	my $from = qq{
+		FROM albums a
+		WHERE a.id IN (SELECT album FROM tracks WHERE audio = 1)
+		  AND a.id NOT IN (SELECT album FROM tracks WHERE album IS NOT NULL AND url IN ($HEARD))
 	};
 
 	my ($count) = $dbh->selectrow_array("SELECT COUNT(*) $from");
 
 	my $rows = $dbh->selectall_arrayref(
-		"SELECT c.id, c.name,
-		        (SELECT COUNT(DISTINCT ca.album) FROM contributor_album ca
-		          WHERE ca.contributor = c.id AND ca.role IN (1, 5)),
-		        (SELECT COALESCE(MAX(t.musicmagic_mixable), 0) FROM contributor_track ct
-		          JOIN tracks t ON t.id = ct.track WHERE ct.contributor = c.id),
-		        (SELECT t.coverid FROM contributor_track ct
-		          JOIN tracks t ON t.id = ct.track
-		         WHERE ct.contributor = c.id AND t.coverid IS NOT NULL LIMIT 1)
+		"SELECT a.id, a.title,
+		        (SELECT c.name FROM contributors c WHERE c.id = a.contributor),
+		        (SELECT COALESCE(MAX(t.musicmagic_mixable), 0) FROM tracks t WHERE t.album = a.id),
+		        (SELECT t.coverid FROM tracks t WHERE t.album = a.id AND t.coverid IS NOT NULL LIMIT 1)
 		   $from ORDER BY RANDOM() LIMIT $items"
 	);
 
 	return {
 		count => $count || 0,
-		artists => [
-			map { { id => $_->[0], artist => _text($_->[1]), albums => $_->[2], mixable => $_->[3] ? 1 : 0, coverid => $_->[4] // '' } } @$rows
+		albums => [
+			map { { id => $_->[0], album => _text($_->[1]), artist => _text($_->[2]), mixable => $_->[3] ? 1 : 0, coverid => $_->[4] // '' } } @$rows
+		],
+	};
+}
+
+=head2 unplayed_tracks($dbh, items => N)
+
+The same for single tracks, wherever they are: an unplayed track on an album
+that has been played counts.
+
+=cut
+
+sub unplayed_tracks {
+	my ($dbh, %o) = @_;
+	my $items = int($o{items} || 10);
+
+	my $from = qq{FROM tracks t WHERE t.audio = 1 AND t.url NOT IN ($HEARD)};
+
+	my ($count) = $dbh->selectrow_array("SELECT COUNT(*) $from");
+
+	my $rows = $dbh->selectall_arrayref(
+		"SELECT t.id, t.title, t.primary_artist,
+		        (SELECT c.name FROM contributors c WHERE c.id = t.primary_artist),
+		        t.album,
+		        (SELECT a.title FROM albums a WHERE a.id = t.album),
+		        t.coverid, COALESCE(t.musicmagic_mixable, 0)
+		   $from ORDER BY RANDOM() LIMIT $items"
+	);
+
+	return {
+		count => $count || 0,
+		tracks => [
+			map {
+				{
+					id        => $_->[0],
+					title     => _text($_->[1]),
+					artist_id => $_->[2] // '',
+					artist    => _text($_->[3]),
+					album_id  => $_->[4] // '',
+					album     => _text($_->[5]),
+					coverid   => $_->[6] // '',
+					mixable   => $_->[7] ? 1 : 0,
+				}
+			} @$rows
 		],
 	};
 }
