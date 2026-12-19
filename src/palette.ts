@@ -3,23 +3,42 @@
 
 const cache = new Map<string, string | null>()
 
+// The cover is read at 150px, the smallest size LMS keeps ready (see coverUrl
+// in lms.ts); any other size makes it resize the image while everything else
+// waits. Both functions below share the one read.
+const SAMPLE = 32
+const pixelCache = new Map<string, Promise<Uint8ClampedArray | null>>()
+
+function pixels(url: string): Promise<Uint8ClampedArray | null> {
+  let p = pixelCache.get(url)
+  if (!p) {
+    p = (async () => {
+      const img = new Image()
+      img.src = url.replace(/cover_\d+x\d+/, 'cover_150x150')
+      try {
+        await img.decode()
+      } catch {
+        return null
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = SAMPLE
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+      ctx.drawImage(img, 0, 0, SAMPLE, SAMPLE)
+      return ctx.getImageData(0, 0, SAMPLE, SAMPLE).data
+    })()
+    pixelCache.set(url, p)
+  }
+  return p
+}
+
 export async function accentFromCover(url: string): Promise<string | null> {
   if (!url) return null
   if (cache.has(url)) return cache.get(url)!
-  const img = new Image()
-  img.src = url.replace(/cover_\d+x\d+/, 'cover_64x64')
-  try {
-    await img.decode()
-  } catch {
+  const data = await pixels(url)
+  if (!data) {
     cache.set(url, null)
     return null
   }
-  const size = 32
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  ctx.drawImage(img, 0, 0, size, size)
-  const data = ctx.getImageData(0, 0, size, size).data
 
   // Bucket hues and score each by how vivid and how common it is, so a small
   // red title on a grey sleeve doesn't win over a cover that's mostly teal.
@@ -79,19 +98,8 @@ export async function paletteFromCover(url: string): Promise<Rgb[]> {
   if (!url) return []
   const hit = paletteCache.get(url)
   if (hit) return hit
-  const img = new Image()
-  img.src = url.replace(/cover_\d+x\d+/, 'cover_64x64')
-  try {
-    await img.decode()
-  } catch {
-    return []
-  }
-  const size = 32
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  ctx.drawImage(img, 0, 0, size, size)
-  const data = ctx.getImageData(0, 0, size, size).data
+  const data = await pixels(url)
+  if (!data) return []
 
   const buckets = new Map<number, { score: number; r: number; g: number; b: number; n: number }>()
   for (let i = 0; i < data.length; i += 4) {
