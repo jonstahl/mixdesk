@@ -64,7 +64,7 @@ in all the languages LMS supports.
 
 ## Develop
 
-Needs Node.js 22.12 or later.
+Needs Node.js 26 or later.
 
 ```
 cp .env.example .env.local   # set LMS_HOST to your server, e.g. http://192.168.1.10:9000
