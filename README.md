@@ -62,6 +62,14 @@ with no restart. Every skin stays at its own address, such as `/material/` for
 Material Skin, and unticking the box puts things back. The option is available
 in all the languages LMS supports.
 
+### On a phone
+
+Open Mixdesk in the phone's browser and add it to the home screen: *Share →
+Add to Home Screen* in Safari, or *⋮ → Add to Home screen* in Chrome. It then
+opens full screen from its own icon. Chrome only installs it as an app from an
+`https://` address (such as one from Tailscale); over plain `http://` it adds a
+shortcut that opens in a browser tab.
+
 ## Develop
 
 Needs Node.js 26 or later.
