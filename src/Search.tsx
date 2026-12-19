@@ -53,11 +53,14 @@ export function Search(props: {
     }
     let stale = false
     const id = setTimeout(async () => {
-      const r = await search(q)
-      if (!stale) {
+      try {
+        const r = await search(q)
+        if (stale) return
         setResults({ q, r })
         setActive(0)
         setNotice('')
+      } catch (e) {
+        if (!stale) setNotice(`Lyrion didn't answer the search: ${e instanceof Error ? e.message : e}`)
       }
     }, 180)
     return () => {
