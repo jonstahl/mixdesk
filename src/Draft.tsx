@@ -1,5 +1,6 @@
 import type { Seed, Track } from './lms'
 import { TrackRow } from './RunningOrder'
+import { isPlayedOut } from './shownTracks'
 import { isSpouseHidden, type Spouse } from './spouse'
 import { SpouseMode } from './SpouseMode'
 import { Icon } from './ui'
@@ -42,9 +43,10 @@ export function Draft(props: {
   onDiscard: () => void
 }) {
   const { draft, tracks } = props
-  const hidden = draft.tracks.length - tracks.length
-  const shownHidden = props.fresh.on && hidden > 0
   const seedId = draft.seed.kind === 'track' ? String(draft.seed.id) : null
+  // Each switch counts its own, so a track both would hide is in both figures.
+  const hidden = draft.tracks.filter((t) => String(t.id) !== seedId && isPlayedOut(t, draft.plays, props.fresh)).length
+  const shownHidden = hidden > 0
   const spouseHidden = draft.tracks.filter((t) => String(t.id) !== seedId && isSpouseHidden(t, props.spouse)).length
   return (
     <section className="draft" aria-label="Proposed mix">

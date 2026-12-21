@@ -27,6 +27,8 @@ const CURSOR_IDLE_MS = 4000
 // to look for players that have come or gone.
 const PLAYERS_RETRY_MS = 3000
 const PLAYERS_REFRESH_MS = 30000
+// How often to ask whether the library has been rescanned.
+const LIBRARY_CHECK_MS = 60000
 
 type Toast = { text: string; undo?: () => void; ms?: number }
 
@@ -85,6 +87,10 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [leaving, setLeaving] = useState<Set<number>>(new Set())
   const [draft, setDraft] = useState<DraftState | null>(null)
+  // Going to another page leaves an open draft waiting behind its own tab.
+  const [draftAside, setDraftAside] = useState(false)
+  useEffect(() => setDraftAside(true), [route])
+  const draftOpen = draft !== null && !draftAside
   const [draftSel, setDraftSel] = useState(0)
   const [cursorOn, setCursorOn] = useState(false)
   const [variety, setVarietyState] = useState(6)
@@ -119,6 +125,7 @@ export default function App() {
   const [spouse, setSpouseState] = useState<Spouse>({ on: false, artists: [] })
   const [canSpouse, setCanSpouse] = useState(false)
   const spouseRef = useRef(spouse)
+  const spouseSave = useRef<Promise<unknown>>(Promise.resolve())
   useEffect(() => {
     spouseRef.current = spouse
   }, [spouse])
@@ -137,11 +144,14 @@ export default function App() {
     const was = spouseRef.current
     spouseRef.current = next
     setSpouseState(next)
-    lms.setSpouse(next).catch(() => {
-      spouseRef.current = was
-      setSpouseState(was)
-      setToast({ text: "Couldn't save spouse mode to the server" })
-    })
+    // One at a time, so quick changes reach the server in order.
+    spouseSave.current = spouseSave.current
+      .then(() => lms.setSpouse(was, next))
+      .catch(() => {
+        setToast({ text: "Couldn't save spouse mode. If Mixdesk was just updated, restart LMS" })
+        // Part of it may have been saved, so show what the server has.
+        return lms.getSpouse().then(setSpouseState, () => setSpouseState(was))
+      })
   }
   // Christmas mode is offered through December, when the server can count the season's plays.
   const [december, setDecember] = useState(() => isChristmasSeason())
@@ -154,6 +164,10 @@ export default function App() {
     if (december) lms.hasChristmas().then(setCanChristmas)
   }, [december])
   const [christmasBusy, setChristmasBusy] = useState(false)
+  const [canMove, setCanMove] = useState(false)
+  useEffect(() => {
+    lms.hasMove().then(setCanMove)
+  }, [])
   const [canCount, setCanCount] = useState(false)
   useEffect(() => {
     lms.hasPlayCounts().then(setCanCount)
@@ -180,15 +194,20 @@ export default function App() {
 
   // Queue edits run one at a time so indices stay valid between them.
   const chain = useRef<Promise<unknown>>(Promise.resolve())
+  // Always the selected player's: an edit may finish after another was chosen.
+  const refreshNow = useRef(refresh)
+  useEffect(() => {
+    refreshNow.current = refresh
+  }, [refresh])
   const enqueue = useCallback(
     (op: () => Promise<unknown>) => {
       chain.current = chain.current
         .then(op)
         .catch((e) => setToast({ text: `LMS refused that change: ${e instanceof Error ? e.message : e}` }))
-        .then(refresh)
+        .then(() => refreshNow.current())
       return chain.current
     },
-    [refresh],
+    [],
   )
 
   // Keeps asking until LMS answers, then looks again now and then so a player
@@ -229,11 +248,43 @@ export default function App() {
     }
   }, [])
 
+  // A rescan can add music and hand out new ids, so what was read before it is
+  // read again: the library pages by remounting, and spouse mode's artists here.
+  const [libraryVersion, setLibraryVersion] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    const check = () =>
+      lms
+        .libraryChanged()
+        .then(async (changed) => {
+          if (!changed || cancelled) return
+          setLibraryVersion((v) => v + 1)
+          if (!(await lms.hasSpouse())) return
+          await spouseSave.current
+          const s = await lms.getSpouse()
+          if (!cancelled) setSpouseState(s)
+        })
+        .catch(() => {})
+    check()
+    const id = window.setInterval(check, LIBRARY_CHECK_MS)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [])
+
   // The slider's value belongs to the player it was moved for.
+  // Only a choice made here is remembered. One made for you, because the usual
+  // player hadn't connected yet, would otherwise replace it for good.
   const choosePlayer = (id: string) => {
     clearTimeout(volTimer.current)
     setVolumeState(null)
     setPlayer(id)
+    try {
+      localStorage.setItem(PLAYER_KEY, id)
+    } catch {
+      /* private window: fine to forget */
+    }
   }
 
   const changeVolume = (v: number) => {
@@ -262,15 +313,6 @@ export default function App() {
     })
     return () => {
       stale = true
-    }
-  }, [player])
-
-  useEffect(() => {
-    if (!player) return
-    try {
-      localStorage.setItem(PLAYER_KEY, player)
-    } catch {
-      /* private window: fine to forget */
     }
   }, [player])
 
@@ -315,9 +357,13 @@ export default function App() {
     }
   }, [coverKey])
   useEffect(() => {
+    let stale = false
     accentFromCover(coverKey).then((c) => {
-      document.documentElement.style.setProperty('--accent', c ?? 'var(--amber)')
+      if (!stale) document.documentElement.style.setProperty('--accent', c ?? 'var(--amber)')
     })
+    return () => {
+      stale = true
+    }
   }, [coverKey])
 
   useEffect(() => {
@@ -347,10 +393,15 @@ export default function App() {
   }
 
   const playNext = (i: number) => {
-    if (!player || i === cur || i === cur + 1) return
-    const to = i < cur ? cur : cur + 1
-    enqueue(() => lms.move(player, i, to))
-    setSelected(to)
+    const tr = tracks[i]
+    if (!tr || !player || i === cur || i === cur + 1) return
+    enqueue(() => lms.moveNext(player, tr.id, i))
+    setSelected(i < cur ? cur : cur + 1)
+  }
+
+  const jump = (i: number) => {
+    const tr = tracks[i]
+    if (tr && player) enqueue(() => lms.jumpToTrack(player, tr.id, i))
   }
 
   // Bulk changes keep a copy of the queue, position and elapsed time so Undo can put it all back.
@@ -374,19 +425,35 @@ export default function App() {
 
   // --- drafts ------------------------------------------------------------
 
+  // The mix on screen or on its way. Mixes take seconds, so by the time one
+  // arrives it may have been discarded, played, or replaced by another; only
+  // the latest request may still show.
+  const request = useRef(0)
+  const draftSeed = useRef<Seed | null>(null)
+  const closeDraft = () => {
+    request.current++
+    draftSeed.current = null
+    setDraft(null)
+  }
+
   const startDraft = useCallback(
     async (seed: Seed) => {
       if (!player) return
+      const mine = ++request.current
+      const stale = () => mine !== request.current
       setSearching(false)
       setDraftSel(0)
-      setDraft((d) => (d && d.seed === seed ? { ...d, loading: true } : { seed, tracks: [], loading: true }))
+      // A new mix comes to the front; asking again for the same one leaves it where it is.
+      if (draftSeed.current !== seed) setDraftAside(false)
+      draftSeed.current = seed
+      setDraft((d) => (d && d.seed === seed ? { ...d, loading: true, error: undefined, empty: false } : { seed, tracks: [], loading: true }))
       try {
         // Play counts are fetched even with the filter off, so turning it on is instant.
         let { tracks: mix, plays } = await lms.vetMix(await lms.previewMix(player, seed), canCount)
         if ((plays && freshRef.current.on) || spouseRef.current.on) {
           // The filters thin the mix, so ask again for more, up to a few times.
           const want = mix.length
-          for (let n = 0; n < TOP_UPS; n++) {
+          for (let n = 0; n < TOP_UPS && !stale(); n++) {
             if (shownTracks({ seed, tracks: mix, plays, loading: false }, freshRef.current, spouseRef.current).length >= want) break
             const have = new Set(mix.map((t) => String(t.id)))
             const extra = (await lms.previewMix(player, seed)).filter((t) => !have.has(String(t.id)))
@@ -396,8 +463,10 @@ export default function App() {
             if (plays) plays = { ...plays, ...more.plays }
           }
         }
+        if (stale()) return
         setDraft({ seed, tracks: mix, plays, loading: false, empty: !mix.length })
       } catch (e) {
+        if (stale()) return
         setDraft({ seed, tracks: [], loading: false, error: e instanceof Error ? e.message : String(e) })
       }
     },
@@ -421,16 +490,17 @@ export default function App() {
         setToast({ text: "Couldn't save the variety setting to the server" })
         return
       }
-      if (draft) startDraft(draft.seed)
+      if (draftSeed.current) startDraft(draftSeed.current)
     }, 350)
   }
 
   const commitDraft = (mode: lms.AddMode) => {
-    if (!player || !draft) return
+    // Nothing listed yet, or nothing left: loading that would only empty the queue.
+    if (!player || !draft || !shown.length) return
     const ids = shown.map((t) => t.id)
     const restore = mode === 'load' ? snapshot() : undefined
     enqueue(() => lms.addTracks(player, ids, mode))
-    setDraft(null)
+    closeDraft()
     setSelected(null)
     go({ page: 'queue' })
     const verb = mode === 'load' ? 'Playing' : mode === 'insert' ? 'Queued after this track:' : 'Added to the end:'
@@ -464,15 +534,22 @@ export default function App() {
     setToast({ text, undo: restore })
   }
 
+  const liveChain = useRef<Promise<unknown>>(Promise.resolve())
   const addLive = (t: lms.LiveTarget, mode: lms.AddMode) => {
     if (!player) return
     setSearching(false)
     // Undo puts the old queue back by library ids; a show in it has none, so it couldn't come back.
     const restore = mode === 'load' && tracks.every((x) => x.id > 0) ? snapshot() : undefined
-    enqueue(() => lms.addLive(player, t, mode))
     const what = `${t.name} ${t.date}`
     const text = mode === 'load' ? `Playing ${what}` : mode === 'insert' ? `${what} plays next` : `Added ${what} to the end`
-    setToast({ text, undo: restore })
+    // Finding the show can take most of a minute. These wait for each other but
+    // not in the queue's own line, which would hold up skipping and cutting too.
+    setToast({ text: `Finding ${what}…`, ms: 45000 })
+    liveChain.current = liveChain.current
+      .then(() => lms.addLive(player, t, mode))
+      .then(() => setToast({ text, undo: restore }))
+      .catch((e) => setToast({ text: `Couldn't queue ${what}: ${e instanceof Error ? e.message : e}` }))
+      .then(() => refreshNow.current())
   }
 
   // Everything not yet played twice this season, shuffled into the queue in place of what's there.
@@ -496,7 +573,7 @@ export default function App() {
       const ids = spreadShuffle(season.tracks).map((t) => t.id)
       const restore = snapshot()
       enqueue(() => lms.addTracks(player, ids, 'load'))
-      setDraft(null)
+      closeDraft()
       setSelected(null)
       go({ page: 'queue' })
       const rested = season.spent ? ` (${season.spent} resting until next year)` : ''
@@ -516,16 +593,33 @@ export default function App() {
   // --- keyboard ----------------------------------------------------------
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  // Whether focus was last moved with Tab rather than a click.
+  const tabbed = useRef(false)
   keys.current = (e: KeyboardEvent) => {
     const el = e.target
     if (el instanceof Element && el.closest('input, select, textarea')) return
+    const meta = e.metaKey || e.ctrlKey
     if (searchingRef.current) {
-      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) setInitialTerm((t) => t + e.key)
-      if (e.key !== 'Escape') e.preventDefault()
+      const box = document.querySelector<HTMLInputElement>('.search-input')
+      const inDialog = el instanceof Element && el.closest('.search')
+      if (e.key === 'Escape') setSearching(false)
+      else if (meta || (inDialog && (e.key === 'Tab' || e.key === 'Enter' || e.key === ' '))) return
+      else if (!box) {
+        // Not on screen yet: keep the letter for when it is.
+        if (e.key.length === 1) setInitialTerm((t) => t + e.key)
+        e.preventDefault()
+      } else {
+        // The box lost focus. A letter typed now lands in it once it has it back.
+        box.focus()
+        if (e.key.length !== 1) e.preventDefault()
+      }
       return
     }
-    const meta = e.metaKey || e.ctrlKey
-    if (draft && meta && e.key === 'Enter') {
+    // Reached with Tab, a button or link gets its own Enter and Space. After a
+    // click the focus is only left over, so they stay shortcuts.
+    const own = e.key === 'Enter' ? 'button, a[href]' : e.key === ' ' ? 'button' : ''
+    if (own && !meta && tabbed.current && el instanceof Element && el.closest(own)) return
+    if (draftOpen && meta && e.key === 'Enter') {
       e.preventDefault()
       commitDraft('load')
       return
@@ -541,7 +635,7 @@ export default function App() {
       return
     }
     if (meta || e.altKey) return
-    if (e.key === 'Escape' && route.page === 'settings') {
+    if (e.key === 'Escape' && route.page === 'settings' && !draftOpen) {
       closeSettings()
       return
     }
@@ -554,7 +648,7 @@ export default function App() {
     // draft covers both views and leaving it should be deliberate (Esc).
     if (e.key === 'q' || e.key === 'l') {
       e.preventDefault()
-      if (!draft) go({ page: e.key === 'q' ? 'queue' : 'library' })
+      if (!draftOpen) go({ page: e.key === 'q' ? 'queue' : 'library' })
       return
     }
     const down = e.key === 'ArrowDown' || e.key === 'j'
@@ -562,7 +656,7 @@ export default function App() {
     const cutKey = e.key === 'x' || e.key === 'Backspace' || e.key === 'Delete'
     // The first move only reveals the cursor, so you see where it is before it goes anywhere.
     const reveal = (down || up) && !cursorOn
-    if (draft) {
+    if (draftOpen) {
       const n = shown.length
       // In a draft a hidden cursor sits on the seed, so cutting needs it visible first.
       if (down || up || cutKey) {
@@ -573,7 +667,7 @@ export default function App() {
         }
         showCursor()
       } else if (e.key === 'r') startDraft(draft.seed)
-      else if (e.key === 'Escape') setDraft(null)
+      else if (e.key === 'Escape') closeDraft()
       else return typeToSearch(e)
       e.preventDefault()
       return
@@ -586,7 +680,7 @@ export default function App() {
     } else if (cutKey) cut(sel)
     else if (e.key === 'n') playNext(sel)
     else if (e.key === 'm' && tracks[sel]) mixFrom(tracks[sel])
-    else if (e.key === 'Enter' && player) enqueue(() => lms.jumpTo(player, sel))
+    else if (e.key === 'Enter') jump(sel)
     else if (e.key === 'u') undo()
     else return typeToSearch(e)
     e.preventDefault()
@@ -599,9 +693,19 @@ export default function App() {
     openSearch(e.key)
   }
   useEffect(() => {
-    const h = (e: KeyboardEvent) => keys.current(e)
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') tabbed.current = true
+      keys.current(e)
+    }
+    const pointed = () => {
+      tabbed.current = false
+    }
     window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
+    window.addEventListener('pointerdown', pointed, true)
+    return () => {
+      window.removeEventListener('keydown', h)
+      window.removeEventListener('pointerdown', pointed, true)
+    }
   }, [])
 
   // --- render ------------------------------------------------------------
@@ -609,20 +713,31 @@ export default function App() {
   const unreachable = error ?? playersError
 
   return (
-    <div className="desk">
+    <div
+      className="desk"
+      onClick={(e) => {
+        // Any link to a page puts an open draft aside, even one to the page underneath it.
+        if ((e.target as Element).closest('a[href^="#/"]')) setDraftAside(true)
+      }}
+    >
       <header className="topbar">
         <nav className="views" aria-label="View">
-          <a href={href({ page: 'queue' })} aria-current={onQueue ? 'page' : undefined} title="Queue (Q)">
+          <a href={href({ page: 'queue' })} aria-current={onQueue && !draftOpen ? 'page' : undefined} title="Queue (Q)">
             Queue
             {tracks.length > cur + 1 && <span className="views-count">{tracks.length - cur - 1}</span>}
           </a>
-          <a href={href({ page: 'library' })} aria-current={onLibrary ? 'page' : undefined} title="Library (L)">
+          <a href={href({ page: 'library' })} aria-current={onLibrary && !draftOpen ? 'page' : undefined} title="Library (L)">
             Library
           </a>
           {statsOn && (
-            <a href={href({ page: 'stats' })} aria-current={onStats ? 'page' : undefined} title="What you've been playing">
+            <a href={href({ page: 'stats' })} aria-current={onStats && !draftOpen ? 'page' : undefined} title="What you've been playing">
               Stats
             </a>
+          )}
+          {draft && (
+            <button aria-current={draftOpen ? 'page' : undefined} onClick={() => setDraftAside(false)} title={`Mix from ${draft.seed.label}`}>
+              Mix
+            </button>
           )}
         </nav>
         <button
@@ -652,12 +767,18 @@ export default function App() {
               players={players}
               value={player}
               onChange={choosePlayer}
-              onMove={(to) => {
-                if (!player) return
-                enqueue(() => lms.moveTo(player, to.playerid))
-                choosePlayer(to.playerid)
-                setToast({ text: `Moved playback to ${to.name}` })
-              }}
+              onMove={
+                canMove
+                  ? (to) => {
+                      if (!player) return
+                      enqueue(async () => {
+                        await lms.moveTo(player, to.playerid)
+                        choosePlayer(to.playerid)
+                        setToast({ text: `Moved playback to ${to.name}` })
+                      })
+                    }
+                  : undefined
+              }
             />
           ) : (
             <span className="player-name">{players[0]?.name}</span>
@@ -668,10 +789,10 @@ export default function App() {
           />
           <a
             className="icon-btn"
-            href={href(route.page === 'settings' ? beforeSettings : { page: 'settings', section: 'server' })}
+            href={href(route.page === 'settings' && !draftOpen ? beforeSettings : { page: 'settings', section: 'server' })}
             aria-label="Settings"
             title="Settings"
-            aria-current={route.page === 'settings' ? 'page' : undefined}
+            aria-current={route.page === 'settings' && !draftOpen ? 'page' : undefined}
           >
             <Icon name="settings" />
           </a>
@@ -700,7 +821,7 @@ export default function App() {
           player={player}
           onError={(text) => setToast({ text })}
         />
-        {draft ? (
+        {draft && draftOpen ? (
           <Draft
             draft={draft}
             tracks={shown}
@@ -720,7 +841,7 @@ export default function App() {
             onFresh={changeFresh}
             onSpouse={changeSpouse}
             onCommit={commitDraft}
-            onDiscard={() => setDraft(null)}
+            onDiscard={closeDraft}
           />
         ) : route.page === 'settings' ? (
           <Settings section={route.section} player={player} onClose={closeSettings} />
@@ -729,7 +850,7 @@ export default function App() {
         ) : route.page.startsWith('live') ? (
           <Live route={route} onLive={addLive} />
         ) : !onQueue ? (
-          <Library route={route} onMix={startDraft} onAlbum={addAlbum} onTrack={addTrack} />
+          <Library key={libraryVersion} route={route} onMix={startDraft} onAlbum={addAlbum} onTrack={addTrack} />
         ) : (
           <RunningOrder
             tracks={tracks}
@@ -740,7 +861,7 @@ export default function App() {
               setSelected(i)
               showCursor()
             }}
-            onJump={(i) => player && enqueue(() => lms.jumpTo(player, i))}
+            onJump={jump}
             onCut={cut}
             onPlayNext={playNext}
             onMix={mixFrom}
@@ -756,6 +877,7 @@ export default function App() {
           onMix={startDraft}
           onOpen={(r) => {
             setSearching(false)
+            setDraftAside(true)
             go(r)
           }}
           onTrack={addTrack}

@@ -96,6 +96,8 @@ export function Search(props: {
   }, [results, order])
 
   const current = hits[active]
+  // Until the search catches up, what's listed answers an earlier term, so Enter waits.
+  const settled = results?.q === term.trim()
   const keyOf = (h: Hit) => `${h.kind}-${h.item.id}`
 
   useEffect(() => {
@@ -149,14 +151,19 @@ export function Search(props: {
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
+      input.current?.focus()
       setActive((a) => Math.min(a + 1, hits.length - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
+      input.current?.focus()
       setActive((a) => Math.max(a - 1, 0))
     } else if (e.key === 'Escape') {
+      // Stops here, or it would also discard a draft underneath.
+      e.stopPropagation()
       props.onClose()
-    } else if (e.key === 'Enter' && current) {
+    } else if (e.key === 'Enter' && current && e.target === input.current) {
       e.preventDefault()
+      if (!settled) return
       runMod(current, e.metaKey || e.ctrlKey ? 'meta' : e.shiftKey ? 'shift' : e.altKey ? 'alt' : 'enter')
     }
   }
@@ -247,7 +254,7 @@ export function Search(props: {
           aria-label="Search"
         />
         <div className="search-results" ref={list}>
-          {results && !hits.length && <p className="search-empty">Nothing in the library matches “{term.trim()}”.</p>}
+          {results && !hits.length && <p className="search-empty">Nothing in the library matches “{results.q}”.</p>}
           {order.map(group)}
         </div>
         {notice && <p className="search-notice">{notice}</p>}

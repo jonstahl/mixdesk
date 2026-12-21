@@ -17,13 +17,17 @@ export function PlayerPicker({
   const root = useRef<HTMLDivElement>(null)
   const current = players.find((p) => p.playerid === value) ?? players[0]
 
-  // Close on a click elsewhere or Escape.
+  // Close on a click elsewhere or Escape. Escape stops here, or it would also discard an open draft.
   useEffect(() => {
     if (!open) return
     const away = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+    }
     document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', esc)
     return () => {

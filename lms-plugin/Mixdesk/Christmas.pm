@@ -12,6 +12,8 @@ use warnings;
 
 use List::Util qw(shuffle);
 
+use Plugins::Mixdesk::Spouse;
+
 use constant GENRES => qw(christmas holiday holidays xmas);
 
 # TrackStat's rating for 1 star, which mixes always leave out (see Stats::disliked).
@@ -47,7 +49,7 @@ sub season_start {
 # `leave_out`, with its plays since `since` and where it sits on its album.
 sub _tracks {
 	my ($dbh, %o) = @_;
-	my @names = @{ $o{leave_out} || [] };
+	my @names = map { Plugins::Mixdesk::Spouse::bytes($_) } @{ $o{leave_out} || [] };
 	my $disliked = DISLIKED;
 	my $christmas = _christmas_ids();
 
@@ -135,7 +137,9 @@ sub album {
 		$skip{ $_->[0] } = 1 for @{ $dbh->selectall_arrayref("SELECT DISTINCT album FROM tracks WHERE id IN ($in) AND album IS NOT NULL") };
 	}
 
-	my %size = map { $_->[0] => $_->[1] } @{ $dbh->selectall_arrayref('SELECT album, COUNT(*) FROM tracks WHERE audio = 1 AND album IS NOT NULL GROUP BY album') };
+	# Only albums with Christmas music on them: this runs on song changes, so it shouldn't count the whole library.
+	my $christmas = _christmas_ids();
+	my %size = map { $_->[0] => $_->[1] } @{ $dbh->selectall_arrayref("SELECT album, COUNT(*) FROM tracks WHERE audio = 1 AND album IN (SELECT album FROM tracks WHERE id IN ($christmas)) GROUP BY album") };
 
 	my %left;
 	for my $t (@{ _tracks($dbh, %o) }) {

@@ -132,6 +132,14 @@ export const seek = (p: string, secs: number) => rpc(p, ['time', secs])
 // Walk With Me syncs the two players, then unsyncs the source, which leaves
 // the queue and position playing on the destination.
 // The source keeps playing on its own afterwards, so it is stopped.
+// Walk With Me is a third-party plugin, so moving is only offered with it there.
+export function hasMove(): Promise<boolean> {
+  return cached('has move', async () => {
+    const r = await rpc<{ _can?: number }>('', ['can', 'walkwithme', '?'])
+    return r._can === 1
+  }).catch(() => false)
+}
+
 export async function moveTo(from: string, to: string) {
   await rpc(from, ['walkwithme', `move:${to}`])
   await rpc(from, ['stop'])
@@ -143,16 +151,38 @@ export const setVolume = (p: string, v: number) => rpc(p, ['mixer', 'volume', Ma
 export const removeAt = (p: string, i: number) => rpc(p, ['playlist', 'delete', i])
 
 /**
- * Remove a track the user picked at `index`. Earlier edits still on their way
- * (another cut, another controller) may have moved it since, so the queue is
- * read first and the copy of that track nearest to `index` is the one removed.
- * Does nothing if the track has already gone.
+ * Where a track the user picked at `index` is now. Earlier edits still on their
+ * way (a cut, another controller) may have moved it since, so the queue is read
+ * again and the copy of that track nearest to `index` is the one meant. `at` is
+ * null if the track has already gone.
  */
-export async function removeTrack(p: string, trackId: number, index: number) {
+async function locate(p: string, trackId: number, index: number): Promise<{ at: number | null; current: number }> {
   const r = await rpc<RawStatus>(p, ['status', 0, QUEUE_MAX, 'tags:'])
   const at = (r.playlist_loop ?? []).flatMap((t, i) => (String(t.id) === String(trackId) ? [i] : []))
-  if (!at.length) return
-  await removeAt(p, at.reduce((best, i) => (Math.abs(i - index) < Math.abs(best - index) ? i : best)))
+  return {
+    at: at.length ? at.reduce((best, i) => (Math.abs(i - index) < Math.abs(best - index) ? i : best)) : null,
+    current: toStatus(r).currentIndex,
+  }
+}
+
+/** Remove a track the user picked at `index`. */
+export async function removeTrack(p: string, trackId: number, index: number) {
+  const { at } = await locate(p, trackId, index)
+  if (at !== null) await removeAt(p, at)
+}
+
+/** Play a track the user picked at `index`. */
+export async function jumpToTrack(p: string, trackId: number, index: number) {
+  const { at } = await locate(p, trackId, index)
+  if (at !== null) await jumpTo(p, at)
+}
+
+/** Move a track the user picked at `index` to just after the playing one. */
+export async function moveNext(p: string, trackId: number, index: number) {
+  const { at, current } = await locate(p, trackId, index)
+  if (at === null || at === current || at === current + 1) return
+  // Taking a played track out shifts the playing one up a slot.
+  await move(p, at, at < current ? current : current + 1)
 }
 
 export const move = (p: string, from: number, to: number) => rpc(p, ['playlist', 'move', from, to])
@@ -181,9 +211,23 @@ export async function playTrackNow(p: string, trackId: number) {
   if (trackCount > 1) await jumpTo(p, currentIndex + 1)
 }
 
-/** Put back a queue saved before a bulk change: same tracks, same track playing, same position. */
+/**
+ * Put back a queue saved before a bulk change: same tracks, same track playing,
+ * same position. LMS adds a track only once per command however often its id is
+ * listed, so a queue with repeats goes back in runs that have none.
+ */
 export async function restoreQueue(p: string, ids: number[], index: number, time: number) {
-  await addTracks(p, ids, 'load')
+  const runs: number[][] = [[]]
+  let seen = new Set<number>()
+  for (const id of ids) {
+    if (seen.has(id)) {
+      runs.push([])
+      seen = new Set()
+    }
+    seen.add(id)
+    runs[runs.length - 1].push(id)
+  }
+  for (const [i, run] of runs.entries()) await addTracks(p, run, i ? 'add' : 'load')
   if (index > 0) await jumpTo(p, index)
   if (time > 1) await seek(p, time)
 }
@@ -300,12 +344,36 @@ export async function searchArtists(term: string): Promise<Artist[]> {
 
 // --- library -------------------------------------------------------------------
 
-// Library data barely changes during a session, so list fetches are memoised.
-// Random albums opt out so "Shuffle" gets a fresh set.
+// Library data only changes with a rescan, so list fetches are memoised until
+// there is one (see libraryChanged). Random albums opt out so "Shuffle" gets a
+// fresh set.
 const memo = new Map<string, Promise<unknown>>()
 function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   if (!memo.has(key)) memo.set(key, load().catch((e) => (memo.delete(key), Promise.reject(e))))
   return memo.get(key) as Promise<T>
+}
+
+let lastScan = ''
+
+/**
+ * Whether the library has been rescanned since this was last asked, which also
+ * forgets everything remembered from before. LMS leaves the time out while a
+ * scan is running, so a change only counts once it has finished.
+ */
+export async function libraryChanged(): Promise<boolean> {
+  const r = await rpc<{ lastscan?: Num }>('', ['serverstatus', 0, 0])
+  const scan = String(r.lastscan ?? '')
+  if (!scan) {
+    // Opened mid-scan: what's been read so far may be half a library.
+    lastScan ||= 'scanning'
+    return false
+  }
+  if (scan === lastScan) return false
+  const first = !lastScan
+  lastScan = scan
+  if (first) return false
+  memo.clear()
+  return true
 }
 
 const ALBUM_TAGS = 'tags:alyjSs'
@@ -574,9 +642,23 @@ export async function getSpouse(): Promise<Spouse> {
   return { on: Number(r.on) === 1, artists: (r.artists_loop ?? []).map((a) => ({ id: Number(a.id), name: a.name })) }
 }
 
-// artists:0 is how an empty list is said; a bare "artists:" would read as absent.
-export const setSpouse = (s: Spouse) =>
-  rpc('', ['mixdesk', 'setspouse', `on:${s.on ? 1 : 0}`, `artists:${s.artists.map((a) => a.id).join(',') || 0}`])
+/**
+ * Save what changed between two states, artists by name. Sending the whole list
+ * back would overwrite the server's with whatever this page last knew, and ids
+ * go to other artists when the library is rescanned from scratch.
+ */
+export async function setSpouse(was: Spouse, next: Spouse) {
+  const added = next.artists.filter((a) => !was.artists.some((b) => b.name === a.name))
+  const removed = was.artists.filter((a) => !next.artists.some((b) => b.name === a.name))
+  if (was.on !== next.on) await rpc('', ['mixdesk', 'setspouse', `on:${next.on ? 1 : 0}`])
+  for (const a of added) await rpc('', ['mixdesk', 'setspouse', `add:${a.name}`])
+  for (const a of removed) await rpc('', ['mixdesk', 'setspouse', `remove:${a.name}`])
+  if (!added.length && !removed.length) return
+  // A plugin from before names were sent ignores them without an error (LMS
+  // runs the old one until it's restarted), so check that they took.
+  const saved = new Set((await getSpouse()).artists.map((a) => a.name))
+  if (added.some((a) => !saved.has(a.name)) || removed.some((a) => saved.has(a.name))) throw new Error('not saved')
+}
 
 // --- fresh only ----------------------------------------------------------------------
 

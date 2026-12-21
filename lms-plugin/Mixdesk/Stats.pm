@@ -331,12 +331,12 @@ True when TrackStat's tables are there, whether or not they hold anything yet.
 
 sub available {
 	my $dbh = shift;
-	for my $table (qw(track_history track_statistics)) {
-		my $sth = $dbh->prepare("SELECT 1 FROM persistentdb.$table LIMIT 1") or return 0;
-		$sth->execute or return 0;
-		$sth->finish;
-	}
-	return 1;
+	# LMS's handle dies on errors, and a missing table is one.
+	return eval {
+		local $dbh->{RaiseError} = 1;
+		$dbh->selectrow_array("SELECT 1 FROM persistentdb.$_ LIMIT 1") for qw(track_history track_statistics);
+		1;
+	} ? 1 : 0;
 }
 
 =head2 unwanted($dbh, $url, max => N)

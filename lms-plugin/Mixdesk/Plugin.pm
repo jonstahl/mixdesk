@@ -47,7 +47,8 @@ package Plugins::Mixdesk::Plugin;
 # a Christmas mode shuffle), a random Christmas album follows, with the same
 # two-plays-a-season limit. Don't Stop The Music asks plugins flagged
 # canConflictWithDSTM in install.xml whether to stand aside (disableDSTM), so
-# it doesn't also add a MusicIP mix there.
+# it doesn't also add a MusicIP mix there. It's only told to while there is an
+# album to follow with; otherwise it carries on as usual.
 
 use strict;
 use base qw(Slim::Plugin::Base);
@@ -111,6 +112,11 @@ sub initPlugin {
 
 	$prefs->init({ homepage => 0, spouse => 0, spouse_artists => [], fresh => 1, fresh_max => 2 });
 
+	# Accented names saved by 1.7.0 and earlier were kept as bytes, which matched nothing in getMix.
+	my $saved = $prefs->get('spouse_artists') || [];
+	my $names = Plugins::Mixdesk::Spouse::edit($saved);
+	$prefs->set('spouse_artists', $names) if join("\n", @$saved) ne join("\n", @$names);
+
 	return unless main::WEBUI;
 
 	Slim::Web::Pages->addRawFunction('^/?mixdesk(?:/|$)', \&_serve);
@@ -145,8 +151,10 @@ sub _spouseQuery {
 	$request->setStatusDone();
 }
 
-# on:0|1 and artists:<contributor ids, comma separated>; either can be left
-# out to keep it as it is. artists:0 clears the list.
+# on:0|1, add:<artist name> and remove:<artist name>; each can be left out. The
+# list is only ever changed a name at a time: a page that has been open since
+# before a rescan has ids that now belong to other artists, and may not know
+# about names the library is missing just now.
 sub _setSpouseCommand {
 	my $request = shift;
 
@@ -158,12 +166,9 @@ sub _setSpouseCommand {
 	my $on = $request->getParam('on');
 	$prefs->set('spouse', $on ? 1 : 0) if defined $on;
 
-	my $ids = $request->getParam('artists');
-	if (defined $ids) {
-		my @ids = grep { $_ > 0 } map { _int($_, 0) } split /,/, $ids;
-		my $names = eval { Plugins::Mixdesk::Spouse::names(Slim::Schema->dbh, \@ids) } || [];
-		$log->warn("setspouse: $@") if $@;
-		$prefs->set('spouse_artists', $names);
+	my ($add, $remove) = ($request->getParam('add'), $request->getParam('remove'));
+	if (defined $add || defined $remove) {
+		$prefs->set('spouse_artists', Plugins::Mixdesk::Spouse::edit($prefs->get('spouse_artists') || [], add => $add, remove => $remove));
 	}
 
 	$request->setStatusDone();
@@ -256,24 +261,11 @@ sub _endsOnChristmas {
 	return $yes ? 1 : 0;
 }
 
-# Don't Stop The Music calls this (see install.xml) before refilling a queue.
-sub disableDSTM {
-	my ($class, $client) = @_;
-	return _endsOnChristmas($client->master);
-}
-
-# On each new song: once the last track in the queue is playing and it's
-# Christmas music, add a random Christmas album after it.
-sub _christmasRefill {
-	my $request = shift;
-	my $client = $request->client or return;
-	$client = $client->master;
-
-	return if Slim::Player::Playlist::repeat($client);
-	my $count = Slim::Player::Playlist::count($client);
-	my $index = Slim::Player::Source::streamingSongIndex($client) || 0;
-	return if $count - $index - 1 > 0;
-	return unless _endsOnChristmas($client);
+# The track ids of an album to follow the queue with, when it ends on Christmas
+# music and there's one left to play; otherwise an empty list.
+sub _nextChristmasAlbum {
+	my $client = shift;
+	return [] unless _endsOnChristmas($client);
 
 	my @queued = map { $_->id } grep { blessed($_) && $_->can('id') && ($_->id // 0) > 0 } @{ Slim::Player::Playlist::playList($client) };
 	my $ids = eval {
@@ -289,7 +281,30 @@ sub _christmasRefill {
 			: [];
 	};
 	$log->warn("christmas album: $@") if $@;
-	return unless $ids && @$ids;
+	return $ids || [];
+}
+
+# Don't Stop The Music calls this (see install.xml) before refilling a queue.
+# With no album to add it must be left to do its job, or the music would stop.
+sub disableDSTM {
+	my ($class, $client) = @_;
+	return scalar @{ _nextChristmasAlbum($client->master) } ? 1 : 0;
+}
+
+# On each new song: once the last track in the queue is playing and it's
+# Christmas music, add a random Christmas album after it.
+sub _christmasRefill {
+	my $request = shift;
+	my $client = $request->client or return;
+	$client = $client->master;
+
+	return if Slim::Player::Playlist::repeat($client);
+	my $count = Slim::Player::Playlist::count($client);
+	my $index = Slim::Player::Source::streamingSongIndex($client) || 0;
+	return if $count - $index - 1 > 0;
+
+	my $ids = _nextChristmasAlbum($client);
+	return unless @$ids;
 
 	main::INFOLOG && $log->info('Queue ends on Christmas music; adding ' . scalar(@$ids) . ' tracks of another Christmas album');
 	$client->execute(['playlistcontrol', 'cmd:add', 'track_id:' . join(',', @$ids)]);

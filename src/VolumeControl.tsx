@@ -19,6 +19,7 @@ export function VolumeControl({ value, onChange }: { value: number; onChange: (v
   const root = useRef<HTMLDivElement>(null)
 
   // Close on a tap elsewhere, on Escape, or after a few seconds untouched.
+  // Escape stops here, or it would also discard an open draft.
   // The timer is held while a finger is down, so a long drag never closes it.
   useEffect(() => {
     const el = root.current
@@ -32,7 +33,11 @@ export function VolumeControl({ value, onChange }: { value: number; onChange: (v
     const away = (e: PointerEvent) => {
       if (!el.contains(e.target as Node)) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+    }
     restart()
     el.addEventListener('pointerdown', hold)
     el.addEventListener('pointerup', restart)

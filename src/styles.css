@@ -958,7 +958,8 @@ input[type='range'] {
   flex-shrink: 0;
 }
 
-.views a {
+.views a,
+.views button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -969,11 +970,13 @@ input[type='range'] {
   font-variation-settings: 'wdth' 85;
 }
 
-.views a:hover {
+.views a:hover,
+.views button:hover {
   color: var(--paper);
 }
 
-.views a[aria-current='page'] {
+.views a[aria-current='page'],
+.views button[aria-current='page'] {
   color: var(--paper);
   background: var(--deck);
 }
@@ -1614,6 +1617,35 @@ input[type='range'] {
 
 /* Phones: the speaker icon opens a vertical slider under the topbar. */
 @media (max-width: 600px) {
+  /* Room for the Mix tab and the Christmas button beside the player's name. */
+  .topbar,
+  .topbar-player {
+    gap: 8px;
+  }
+
+  .views {
+    gap: 0;
+  }
+
+  .views a,
+  .views button {
+    padding: 6px 7px;
+  }
+
+  .views-count {
+    display: none;
+  }
+
+  .search-trigger,
+  .christmas-btn {
+    padding: 7px 8px;
+  }
+
+  /* With the Mix tab there too, the player's name would have no room left. */
+  .views:has(button) ~ .christmas-btn {
+    display: none;
+  }
+
   .transport-mix-label {
     position: absolute;
     width: 1px;
@@ -1638,6 +1670,11 @@ input[type='range'] {
   .player-picker,
   .player-name {
     max-width: none;
+  }
+
+  .player-trigger {
+    gap: 2px;
+    padding: 4px 4px 4px 8px;
   }
 
   .volume-pop {

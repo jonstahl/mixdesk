@@ -18,6 +18,7 @@ its plugins, so it needs:
 | **MusicIP Mixer** (the MusicIP service) | Required | The plugin is only a bridge. The MusicIP service must be running somewhere LMS can reach, with your library analysed. Tracks it hasn't analysed can be played but not mixed from. |
 | **Material Skin** plugin | Strongly recommended | The Settings view (gear icon) frames LMS's settings pages as Material styles them. Mixdesk also asks for cover art only at the sizes Material makes LMS pre-cache (150, 300, 600px); without Material, LMS resizes covers on request, which stalls the server while it works. |
 | **TrackStat** plugin | Optional | Adds the Stats view (what you've played, and loved tracks you've drifted from) and a star on the now-playing panel that rates the track. It also powers the *Fresh only* filter on draft mixes. Install it from LMS's plugin list and leave its play history on. Without it none of these appear. |
+| **Walk With Me** plugin | Optional | Adds *Move playback to…* to the player menu, which takes the queue and position to another player. |
 | **Don't Stop The Music** plugin | Optional | Bundled with LMS. Not used by Mixdesk directly, but if you set it to MusicIP mixes it keeps the queue going, and the variety slider applies to it too. |
 
 A modern browser (Chrome, Safari, Firefox, Edge). The app loads its typeface
@@ -89,6 +90,7 @@ shows in a frame.
 To build the plugin and copy it to your server:
 
 ```
+npm test          # queue and draft logic, and the plugin's database code (needs Perl with DBD::SQLite)
 npm run package   # build/Mixdesk (the plugin) and build/Mixdesk-<version>.zip
 npm run deploy    # package, then copy to MIXDESK_DEPLOY over ssh
 ```
@@ -120,7 +122,8 @@ from that same run:
 - **Draft mixes**: "Mix from" asks MusicIP (`musicip mix`) for a mix *without
   touching the queue*. Cut what you don't want, then play it, queue it after
   the current track, or add it to the end. "New mix" asks again; MusicIP mixes
-  are random, so each one is different.
+  are random, so each one is different. Going to another page while a draft is
+  open keeps it behind a *Mix* tab.
 - **Fresh only** (needs TrackStat) hides tracks from a draft that you've played
   more than a set number of times (2 by default). The switch and the number are
   stored on the server by the plugin (`mixdesk fresh` / `setfresh`), so they
@@ -135,8 +138,8 @@ from that same run:
   In a draft, turning it on is instant and shows how many tracks it hid; if the
   filter thins a mix, Mixdesk asks MusicIP for more, as Fresh only does. A
   track counts as theirs if they're its artist, album artist or track artist;
-  composer credits don't. The list is kept by name, so a full library rescan
-  doesn't break it. It uses the `mixdesk spouse` / `setspouse` commands, so
+  composer credits don't. The list is kept and changed by name, so a full
+  library rescan doesn't break it. It uses the `mixdesk spouse` / `setspouse` commands, so
   after updating the app, restart LMS once.
 
   The queue refilling itself (Don't Stop The Music) never passes through the
