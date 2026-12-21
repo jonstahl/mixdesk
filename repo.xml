@@ -4,14 +4,14 @@
 		<title lang="EN">Mixdesk</title>
 	</details>
 	<plugins>
-		<plugin name="Mixdesk" version="1.7.0" minTarget="9.0" maxTarget="*">
+		<plugin name="Mixdesk" version="1.8.0" minTarget="9.0" maxTarget="*">
 			<title lang="EN">Mixdesk</title>
 			<desc lang="EN">A web interface built around MusicIP mixes: pick a seed, preview the mix, prune it. Open it at /mixdesk/ on this server.</desc>
 			<creator>Jon Stahl</creator>
 			<category>skin</category>
 			<link>https://github.com/jonstahl/mixdesk</link>
-			<url>https://github.com/jonstahl/mixdesk/releases/download/v1.7.0/Mixdesk-1.7.0.zip</url>
-			<sha>2d4bc77eb71f9ebbbc0c29cfbcb70d1b1c3ee015</sha>
+			<url>https://github.com/jonstahl/mixdesk/releases/download/v1.8.0/Mixdesk-1.8.0.zip</url>
+			<sha>ddec7146c1601d50a037d5ee97feb85d15302dba</sha>
 		</plugin>
 	</plugins>
 </extensions>
